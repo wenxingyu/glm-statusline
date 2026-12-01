@@ -1,4 +1,4 @@
-// 按字节偏移增量扫描主会话 transcript，缓存中不保存消息内容。
+// 按字节偏移增量扫描会话 transcript，缓存中不保存消息内容。
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -14,11 +14,20 @@ const empty = () => ({ kind: 'tokens-v2', offset: 0, totals: [0, 0, 0, 0], seen:
   deepSeekCost: 0, deepSeekUnpriced: 0, samples: [], maxTimestamp: 0, skipping: false, records: 0 });
 
 const unpriced = (values) => values?.[4] === 0 && values.some((n) => n > 0);
+const price = (values) => values?.[4] > 0 ? deepSeekCostUnits(values[4], values) : 0;
 
-function consume(line, state) {
+function mergeUsage(previous, values) {
+  const next = FIELDS.map((_, i) => Math.max(values[i], previous?.[i] ?? 0));
+  // 后续 usage 更新沿用首个有效档位，避免跨峰谷的多条记录重复计费或变价。
+  const tier = previous?.[4] > 0 ? previous[4] : values[4] ?? previous?.[4];
+  if (tier != null) next.push(tier);
+  return next;
+}
+
+function consume(line, state, includeSidechain) {
   let record;
   try { record = JSON.parse(line); } catch { return; }
-  if (!record || record.isSidechain) return;
+  if (!record || (record.isSidechain && !includeSidechain)) return;
   const timestamp = typeof record.timestamp === 'string' ? Date.parse(record.timestamp) : NaN;
   const previousTime = state.maxTimestamp;
   if (Number.isFinite(timestamp)) state.maxTimestamp = Math.max(timestamp, previousTime);
@@ -32,22 +41,17 @@ function consume(line, state) {
   const identity = messageId || record.uuid;
   const id = identity ? hash(String(identity)) : null;
   const old = id ? state.seen[id] : null;
-  const next = values.map((v, i) => Math.max(v, old?.[i] ?? 0));
+  const tier = old?.[4] > 0 ? undefined : deepSeekPriceTier(record.message?.model, timestamp);
+  if (tier != null) values.push(tier);
+  const next = mergeUsage(old, values);
   const totals = state.totals.map((v, i) => v + next[i] - (old?.[i] ?? 0));
   if (!totals.every(validNumber)) return;
   state.totals = totals;
-  // 后续 usage 更新沿用首个有效档位，避免跨峰谷的多条记录重复计费或变价。
-  const oldTier = old?.[4];
-  const tier = oldTier > 0 ? oldTier : deepSeekPriceTier(record.message?.model, timestamp) ?? oldTier;
-  if (tier != null) {
-    if (tier > 0) {
-      state.deepSeekCost += deepSeekCostUnits(tier, next) - (oldTier > 0 ? deepSeekCostUnits(tier, old) : 0);
-    }
-    next.push(tier);
-    state.deepSeekUnpriced += Number(unpriced(next)) - Number(unpriced(old));
-  }
+  state.deepSeekCost += price(next) - price(old);
+  state.deepSeekUnpriced += Number(unpriced(next)) - Number(unpriced(old));
   if (id) state.seen[id] = next;
   if (!old) state.records++;
+  if (includeSidechain) return;
   const sample = id && state.samples.find((s) => s.id === id);
   if (sample) sample.tokens = next[1];
   else if (!old && messageId && previousTime > 0 && timestamp > previousTime) {
@@ -56,12 +60,12 @@ function consume(line, state) {
   }
 }
 
-function result(state, size) {
+function result(state, partial) {
   if (!state.records) return null;
   const [input, output, cacheRead, cacheCreation] = state.totals;
   return { input, output, cacheRead, cacheCreation, total: input + output + cacheRead + cacheCreation,
     deepSeekCost: state.deepSeekCost, deepSeekUnpriced: state.deepSeekUnpriced,
-    samples: state.samples, partial: state.offset < size };
+    samples: state.samples, partial };
 }
 
 async function fingerprint(fh, offset) {
@@ -72,7 +76,7 @@ async function fingerprint(fh, offset) {
 }
 
 function validTotals(c) {
-  return validNumber(c.offset) && validNumber(c.records) &&
+  return validNumber(c.records) &&
     Number.isFinite(c.deepSeekCost) && c.deepSeekCost >= 0 && validNumber(c.deepSeekUnpriced) &&
     Array.isArray(c.totals) && c.totals.length === 4 && c.totals.every(validNumber) &&
     Array.isArray(c.samples) && c.samples.length <= 20 && c.samples.every((s) =>
@@ -80,7 +84,7 @@ function validTotals(c) {
 }
 
 function validCache(c) {
-  if (c?.version !== 2 || c.kind !== 'tokens-v2' || !validTotals(c) ||
+  if (c?.version !== 2 || c.kind !== 'tokens-v2' || !validNumber(c.offset) || !validTotals(c) ||
     !Number.isFinite(c.maxTimestamp) || typeof c.skipping !== 'boolean' ||
     !c.seen || typeof c.seen !== 'object' || Array.isArray(c.seen)) return false;
   for (const key of Object.keys(c.seen)) {
@@ -112,9 +116,11 @@ async function readSummary(file, summaryFile, fh, stat) {
   return null;
 }
 
-export async function tokenTotals(transcriptPath, {
+async function scanTranscript(transcriptPath, {
   cacheDir = path.join(os.tmpdir(), 'glm-statusline-tokens-v1'),
   maxBytes = 32 * 1024 * 1024,
+  includeSidechain = false,
+  withSeen = false,
 } = {}) {
   if (typeof transcriptPath !== 'string' || !transcriptPath) return null;
   let fh, release;
@@ -123,10 +129,14 @@ export async function tokenTotals(transcriptPath, {
     fh = await fs.open(source, 'r');
     let stat = await fh.stat();
     if (!stat.isFile()) return null;
-    const file = path.join(cacheDir, `${hash(source)}.json`);
+    const cacheKey = includeSidechain ? `subagent:${source}` : source;
+    const file = path.join(cacheDir, `${hash(cacheKey)}.json`);
     const summaryFile = `${file}.summary`;
-    const summary = await readSummary(file, summaryFile, fh, stat);
-    if (summary) return result(summary, stat.size);
+    const snapshot = (state) => ({ state, file, stamp: fileStamp(stat), partial: state.offset < stat.size });
+    if (!withSeen) {
+      const summary = await readSummary(file, summaryFile, fh, stat);
+      if (summary) return snapshot(summary);
+    }
     const read = async () => {
       try {
         const c = JSON.parse(await fs.readFile(file, 'utf8'));
@@ -138,7 +148,7 @@ export async function tokenTotals(transcriptPath, {
     };
     release = await acquireLock(file);
     if (!release) { await recoverLock(file); release = await acquireLock(file); }
-    if (!release) return result(await read(), stat.size);
+    if (!release) return snapshot(await read());
     stat = await fh.stat();
     const state = await read();
     const saveSummary = async () => {
@@ -149,8 +159,8 @@ export async function tokenTotals(transcriptPath, {
         deepSeekCost, deepSeekUnpriced, samples, anchor, head, transcript: fileStamp(stat), checkpoint: fileStamp(checkpoint) });
     };
     if (state.version === 2 && state.offset === stat.size) {
-      await saveSummary();
-      return result(state, stat.size);
+      if (!withSeen) await saveSummary();
+      return snapshot(state);
     }
     let position = state.offset;
     let pending = Buffer.alloc(0);
@@ -174,7 +184,7 @@ export async function tokenTotals(transcriptPath, {
       const data = pending.length ? Buffer.concat([pending, chunk]) : chunk;
       let start = 0, end;
       while ((end = data.indexOf(10, start)) !== -1) {
-        if (!state.skipping) consume(data.subarray(start, end).toString('utf8'), state);
+        if (!state.skipping) consume(data.subarray(start, end).toString('utf8'), state, includeSidechain);
         state.skipping = false;
         start = end + 1;
         state.offset = position - data.length + start;
@@ -190,12 +200,102 @@ export async function tokenTotals(transcriptPath, {
       if (position < stop && state.offset - saved >= CHECKPOINT_BYTES) { await checkpoint(); saved = state.offset; }
     }
     if (await checkpoint()) await saveSummary();
-    return result(state, stat.size);
+    return snapshot(state);
   } catch { return null; }
   finally {
     await fh?.close().catch(() => {});
     await release?.();
   }
+}
+
+export async function tokenTotals(transcriptPath, options) {
+  const snapshot = await scanTranscript(transcriptPath, options);
+  return snapshot ? result(snapshot.state, snapshot.partial) : null;
+}
+
+function mergeTranscripts(snapshots) {
+  const main = snapshots[0]?.state ?? empty();
+  const merged = { totals: main.totals.slice(), records: main.records, deepSeekCost: main.deepSeekCost,
+    deepSeekUnpriced: main.deepSeekUnpriced, samples: main.samples };
+  const seen = new Map();
+  for (const snapshot of snapshots.slice(1)) {
+    if (!snapshot) continue;
+    const { state } = snapshot;
+    const totals = state.totals.slice();
+    let { records, deepSeekCost, deepSeekUnpriced } = state;
+    for (const id in state.seen) {
+      const values = state.seen[id];
+      const previous = seen.get(id) ?? main.seen[id];
+      if (!previous) {
+        seen.set(id, values);
+        continue;
+      }
+      // 当前日志的累计值已包含这条响应，只保留它给会话带来的差额。
+      const next = mergeUsage(previous, values);
+      for (let i = 0; i < totals.length; i++) totals[i] -= values[i] - (next[i] - previous[i]);
+      records--;
+      deepSeekCost += price(next) - price(previous) - price(values);
+      deepSeekUnpriced += Number(unpriced(next)) - Number(unpriced(previous)) - Number(unpriced(values));
+      seen.set(id, next);
+    }
+    merged.totals = merged.totals.map((value, i) => value + totals[i]);
+    merged.records += records;
+    merged.deepSeekCost += deepSeekCost;
+    merged.deepSeekUnpriced += deepSeekUnpriced;
+  }
+  return merged;
+}
+
+function sessionStamp(snapshots) {
+  if (snapshots.some((snapshot) => !snapshot || snapshot.partial)) return null;
+  return hash(JSON.stringify(snapshots.map(({ file, stamp, state }) => [file, stamp, state.head, state.anchor])));
+}
+
+export async function sessionTokenTotals(transcriptPath, options = {}) {
+  if (typeof transcriptPath !== 'string' || !transcriptPath) return null;
+  const { dir, name } = path.parse(transcriptPath);
+  const agentDir = path.join(dir, name, 'subagents');
+  let entries;
+  try { entries = await fs.readdir(agentDir, { withFileTypes: true }); }
+  catch (error) {
+    const totals = await tokenTotals(transcriptPath, options);
+    if (totals && error.code !== 'ENOENT') totals.partial = true;
+    return totals;
+  }
+  const agents = entries.filter((entry) => entry.isFile() && /^agent-.+\.jsonl$/.test(entry.name))
+    .map((entry) => path.join(agentDir, entry.name)).sort();
+  if (!agents.length) return tokenTotals(transcriptPath, options);
+
+  const sources = [transcriptPath, ...agents];
+  const scan = (source, index, withSeen = false) =>
+    scanTranscript(source, { ...options, includeSidechain: index > 0, withSeen });
+  const inBatches = async (read) => {
+    const snapshots = [];
+    for (let i = 0; i < sources.length; i += 8) {
+      snapshots.push(...await Promise.all(sources.slice(i, i + 8).map((source, index) => read(source, i + index))));
+    }
+    return snapshots;
+  };
+  const snapshots = await inBatches((source, index) => scan(source, index));
+  const summaryFile = snapshots[0] ? `${snapshots[0].file}.session` : null;
+  const stamp = sessionStamp(snapshots);
+  if (stamp) {
+    try {
+      const summary = JSON.parse(await fs.readFile(summaryFile, 'utf8'));
+      if (summary?.version === 2 && summary.kind === 'tokens-session-v1' &&
+        summary.stamp === stamp && validTotals(summary)) return result(summary, false);
+    } catch { /* 会话变化或摘要不可用时，按各日志的检查点重新合并 */ }
+  }
+  const complete = await inBatches((source, index) => {
+    const snapshot = snapshots[index];
+    return snapshot && !snapshot.state.seen ? scan(source, index, true) : snapshot;
+  });
+  const merged = mergeTranscripts(complete);
+  const mergedStamp = sessionStamp(complete);
+  if (summaryFile && mergedStamp) {
+    await writeCache(summaryFile, { kind: 'tokens-session-v1', stamp: mergedStamp, ...merged });
+  }
+  return result(merged, !mergedStamp);
 }
 
 export function generationSpeed(samples, count = 5) {

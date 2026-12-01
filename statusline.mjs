@@ -529,10 +529,12 @@ export async function render(input, config, { background = false } = {}) {
   const parts = {};
   let settingsPromise;
   const settings = () => settingsPromise ??= config._demo ? Promise.resolve({}) : loadClaudeSettingsEnv();
-  const totalsPromise = config.segments.includes('tok') || config.segments.includes('speed')
+  const showTokens = config.segments.includes('tok');
+  const totalsPromise = showTokens || config.segments.includes('speed')
     ? (config._demo ? { total: 11_900_000, input: 104700, output: 94500,
       cacheRead: 11_700_000, cacheCreation: 800, samples: [{ tokens: 1500, ms: 10000 }] }
-      : input.transcript_path ? import('./tokens.mjs').then(({ tokenTotals }) => tokenTotals(input.transcript_path)) : null)
+      : input.transcript_path ? import('./tokens.mjs').then(({ sessionTokenTotals, tokenTotals }) =>
+        (showTokens ? sessionTokenTotals : tokenTotals)(input.transcript_path)) : null)
     : null;
   const providersPromise = config.segments.some((s) => s === 'auto' || PROVIDERS.includes(s))
     ? (async () => {
@@ -588,7 +590,7 @@ export async function render(input, config, { background = false } = {}) {
         const totals = await totalsPromise;
         parts.tok = totals ? paint(`tok ${totals.partial ? '~' : ''}${fmtTokens(totals.total)} ` +
           `↑${fmtTokens(totals.input)} ↓${fmtTokens(totals.output)} ` +
-          `⚡${fmtTokens(totals.cacheRead + totals.cacheCreation)}`, C.cyan) : paint('tok --', C.dim);
+          `C${fmtTokens(totals.cacheRead + totals.cacheCreation)}`, C.cyan) : paint('tok --', C.dim);
         if (config._demo || config.deepseek?.showCost === false) break;
         const model = input.model?.id || input.model?.display_name || '';
         const hasDeepSeekUsage = totals?.deepSeekCost > 0 || totals?.deepSeekUnpriced > 0;

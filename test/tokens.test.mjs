@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { tokenTotals, generationSpeed } from '../tokens.mjs';
+import { tokenTotals, sessionTokenTotals, generationSpeed } from '../tokens.mjs';
 
 const time = (seconds) => new Date(1_800_000_000_000 + seconds * 1000).toISOString();
 const user = (seconds = 0) => ({ type: 'user', timestamp: time(seconds) });
@@ -106,6 +106,53 @@ test('sidechain and non-assistant usage are excluded', async (t) => {
   const s = await setup(t, [assistant('a'), assistant('b', undefined, 2, { isSidechain: true }),
     { type: 'user', message: { usage: { input_tokens: 99999 } } }]);
   assert.equal((await s.query()).total, 150);
+});
+
+test('session usage merges child logs and deduplicates responses across forks', async (t) => {
+  const shared = assistant('shared', { input_tokens: 100, output_tokens: 20 }, 2);
+  const child = assistant('child', { input_tokens: 20, output_tokens: 40, cache_read_input_tokens: 50,
+    cache_creation_input_tokens: 5 }, 4, { isSidechain: true });
+  const s = await setup(t, [user(), shared, child]);
+  const agents = path.join(path.dirname(s.file), 'session', 'subagents');
+  await fs.mkdir(agents, { recursive: true });
+  const firstAgent = path.join(agents, 'agent-first.jsonl');
+  await fs.writeFile(firstAgent, lines([shared, child,
+    assistant('shared', { output_tokens: 30 }, 3, { isSidechain: true })]));
+  await fs.writeFile(path.join(agents, 'agent-second.jsonl'), lines([child,
+    assistant('another', { input_tokens: 10, output_tokens: 20, cache_read_input_tokens: 100 }, 5,
+      { isSidechain: true })]));
+  await fs.writeFile(path.join(agents, 'other.jsonl'), lines([assistant('unrelated')]));
+  const query = () => sessionTokenTotals(s.file, { cacheDir: s.cacheDir });
+  const initial = await query();
+  assert.deepEqual(counts(initial), { input: 130, output: 90, cacheRead: 150, cacheCreation: 5, total: 375 });
+  assert.deepEqual(initial.samples, (await s.query()).samples);
+  assert.equal(initial.partial, false);
+
+  const readFile = fs.readFile;
+  const reads = t.mock.method(fs, 'readFile', (...args) => readFile(...args));
+  assert.deepEqual(await query(), initial);
+  assert.ok(!reads.mock.calls.some(({ arguments: [file] }) => String(file).endsWith('.json')));
+
+  await fs.appendFile(firstAgent, lines([assistant('new-child-response', { output_tokens: 10 }, 6,
+    { isSidechain: true })]).trimEnd());
+  assert.deepEqual(await query(), { ...initial, partial: true });
+  await fs.appendFile(firstAgent, '\n');
+  assert.deepEqual(await query(), { ...initial, output: 100, total: 385 });
+  await fs.unlink(firstAgent);
+  assert.deepEqual(await query(), { ...initial, output: 80, total: 365 });
+});
+
+test('session pricing charges duplicate responses once at the original price tier', async (t) => {
+  const response = (output, timestamp) => ({ type: 'assistant', timestamp,
+    message: { id: 'shared', model: 'deepseek-flash', usage: { output_tokens: output } } });
+  const s = await setup(t, [response(50, '2026-12-01T03:59:59Z')]);
+  const agents = path.join(path.dirname(s.file), 'session', 'subagents');
+  await fs.mkdir(agents, { recursive: true });
+  await fs.writeFile(path.join(agents, 'agent-fork.jsonl'), lines([response(100, '2026-12-01T04:00:01Z')]));
+  const result = await sessionTokenTotals(s.file, { cacheDir: s.cacheDir });
+  assert.equal(result.output, 100);
+  assert.equal(result.deepSeekCost, 80_000);
+  assert.equal(result.deepSeekUnpriced, 0);
 });
 
 test('zero usage is valid while missing transcripts and empty sessions remain unknown', async (t) => {
