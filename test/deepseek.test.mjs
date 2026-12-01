@@ -4,6 +4,26 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { getDeepSeekInfo, parseDeepSeekBalance, DEEPSEEK_BALANCE_URL } from '../deepseek.mjs';
+import { deepSeekPriceTier, deepSeekCostUnits, DEEPSEEK_COST_UNITS_PER_YUAN } from '../deepseek-pricing.mjs';
+
+test('DeepSeek yuan pricing uses Beijing peak boundaries, weekends and statutory holidays', () => {
+  const tokens = [1_000_000, 1_000_000, 1_000_000, 0];
+  const price = (time, model = 'deepseek-flash') =>
+    deepSeekCostUnits(deepSeekPriceTier(model, Date.parse(`${time}+08:00`)), tokens) / DEEPSEEK_COST_UNITS_PER_YUAN;
+  for (const time of ['2026-12-01T09:00:00', '2026-12-01T11:59:59', '2026-12-01T14:00:00', '2026-12-01T17:59:59']) {
+    assert.equal(price(time), 10.04, time);
+  }
+  for (const time of ['2026-12-01T08:59:59', '2026-12-01T12:00:00', '2026-12-01T18:00:00',
+    '2026-12-05T10:00:00', '2026-10-01T10:00:00', '2027-06-09T10:00:00']) {
+    assert.equal(price(time), 5.02, time);
+  }
+  assert.equal(price('2026-12-01T10:00:00', 'DeepSeek-V4.1-Flash-1017[1m]'), 10.04);
+  assert.equal(price('2026-12-01T10:00:00', 'deepseek-v4-flash-vision-exp'), 10.04);
+  assert.equal(price('2026-12-01T10:00:00', 'deepseek-v4-pro'), 36.3);
+  assert.equal(price('2026-12-01T12:00:00', 'DeepSeek-V4-Pro-0813'), 18.15);
+  assert.equal(deepSeekPriceTier('deepseek-v4-flash', Date.parse('2026-09-10T11:59:59+08:00')), 0);
+  assert.equal(deepSeekPriceTier('deepseek-v4-unknown', Date.parse('2026-12-01T10:00:00+08:00')), 0);
+});
 
 const body = (balance = '97.81', currency = 'CNY') => ({ is_available: true,
   balance_infos: [{ currency, total_balance: balance }] });

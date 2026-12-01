@@ -15,6 +15,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { DEEPSEEK_COST_UNITS_PER_YUAN } from './deepseek-pricing.mjs';
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const PROVIDERS = ['glm', 'deepseek', 'minimax'];
@@ -48,7 +49,7 @@ export function shade(name, env = process.env) {
 
 // ── 配置 ────────────────────────────────────────────────────
 const DEFAULTS = {
-  segments: ['model', 'dir', 'git', 'ctx', 'tok', 'speed', 'auto'], // 要显示的分段，按顺序
+  segments: ['model', 'dir', 'git', 'ctx', 'tok', 'cost', 'speed', 'auto'], // 要显示的分段，按顺序
   lang: 'auto',                                     // auto | zh | en
   minimax: { platform: 'auto', model: 'auto', level: 'auto', showLevel: true },
   glm: {
@@ -72,7 +73,7 @@ export function normalizeConfig(user) {
       ? user[key] : DEFAULTS[key];
   return {
     segments: Array.isArray(user.segments)
-      ? [...new Set(user.segments.filter((s) => [...DEFAULTS.segments, 'tok', 'speed', ...PROVIDERS].includes(s)))]
+      ? [...new Set(user.segments.filter((s) => DEFAULTS.segments.includes(s) || PROVIDERS.includes(s)))]
       : [...DEFAULTS.segments],
     lang: ['auto', 'zh', 'en'].includes(user.lang) ? user.lang : DEFAULTS.lang,
     minimax: {
@@ -521,14 +522,19 @@ export async function render(input, config, { background = false } = {}) {
   const cwd = [input.workspace?.current_dir, input.cwd, input.worktree?.path]
     .find((dir) => typeof dir === 'string' && dir.length > 0) ?? process.cwd();
   const parts = {};
-  const totalsPromise = config.segments.some((s) => ['tok', 'speed'].includes(s))
-    ? (config._demo ? { total: 11_900_000, input: 104700, output: 94500,
-      cacheRead: 11_700_000, cacheCreation: 800, samples: [{ tokens: 1500, ms: 10000 }] }
-      : input.transcript_path ? import('./tokens.mjs').then(({ tokenTotals }) => tokenTotals(input.transcript_path)) : null)
+  let settingsPromise;
+  const settings = () => settingsPromise ??= config._demo ? Promise.resolve({}) : loadClaudeSettingsEnv();
+  const costEnabled = !config._demo && config.segments.includes('cost')
+    ? settings().then((env) => detectProvider(resolveBaseUrl(env, process.env)) === 'deepseek')
     : null;
+  const readTotals = () => config._demo ? { total: 11_900_000, input: 104700, output: 94500,
+    cacheRead: 11_700_000, cacheCreation: 800, samples: [{ tokens: 1500, ms: 10000 }] }
+    : input.transcript_path ? import('./tokens.mjs').then(({ tokenTotals }) => tokenTotals(input.transcript_path)) : null;
+  const totalsPromise = config.segments.includes('tok') || config.segments.includes('speed')
+    ? readTotals() : costEnabled?.then((enabled) => enabled ? readTotals() : null);
   const providersPromise = config.segments.some((s) => s === 'auto' || PROVIDERS.includes(s))
     ? (async () => {
-      const env = config._demo ? {} : await loadClaudeSettingsEnv();
+      const env = await settings();
       const segments = resolveSegments(config, env);
       const providers = segments.filter((s) => PROVIDERS.includes(s));
       const providerConfig = { ...config, _showProvider: providers.length > 1 };
@@ -545,7 +551,7 @@ export async function render(input, config, { background = false } = {}) {
       return segments;
     })() : config.segments;
 
-  // 各分段的 I/O 独立进行，最终仍按配置顺序输出；tok/speed 共用一次扫描。
+  // 最终按配置顺序输出。tok、cost 和 speed 共用一次会话扫描。
   const localParts = Promise.all(config.segments.map(async (seg) => {
     switch (seg) {
       case 'model': {
@@ -581,6 +587,19 @@ export async function render(input, config, { background = false } = {}) {
         parts.tok = totals ? paint(`tok ${totals.partial ? '~' : ''}${fmtTokens(totals.total)} ` +
           `↑${fmtTokens(totals.input)} ↓${fmtTokens(totals.output)} ` +
           `⚡${fmtTokens(totals.cacheRead + totals.cacheCreation)}`, C.cyan) : paint('tok --', C.dim);
+        break;
+      }
+      case 'cost': {
+        if (!(await costEnabled)) break;
+        const totals = await totalsPromise;
+        const model = input.model?.id || input.model?.display_name || '';
+        const hasDeepSeekUsage = totals?.deepSeekCost > 0 || totals?.deepSeekUnpriced > 0;
+        if (!hasDeepSeekUsage && !/^deepseek-/i.test(model)) break;
+        const yuan = (totals?.deepSeekCost ?? 0) / DEEPSEEK_COST_UNITS_PER_YUAN;
+        const amount = yuan === 0 ? '--' : yuan < 0.0001 ? '<¥0.0001' : `¥${yuan.toFixed(4)}`;
+        const partial = yuan > 0 && (totals.partial || totals.deepSeekUnpriced > 0);
+        const suffix = partial ? (config.lang === 'zh' ? '（部分）' : ' (partial)') : '';
+        parts.cost = paint(`${amount}${suffix}`, yuan > 0 ? C.cyan : C.dim);
         break;
       }
       case 'speed': {
@@ -637,7 +656,7 @@ async function main() {
     console.log(`用户配置：${result.configPath}`);
     if (result.configBackupPath) {
       console.log(`原状态栏配置备份：${result.configBackupPath}`);
-      console.log('状态栏配置已替换为默认配置，启用 tok、speed 和 auto。');
+      console.log('状态栏配置已替换为默认配置，启用 tok、cost、speed 和 auto。');
     }
     if (result.backupPath) console.log(`原设置备份：${result.backupPath}`);
     console.log('重启 Claude Code 或开启新会话即可生效。');

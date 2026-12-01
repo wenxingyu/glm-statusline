@@ -45,6 +45,36 @@ test('later usage updates contribute only the new counts and update the original
   assert.equal(generationSpeed(value.samples), 25);
 });
 
+test('DeepSeek cost rebuilds legacy caches and uses the original rate for appended response blocks', async (t) => {
+  const response = (id, model, timestamp, usage, extra = {}) => ({ type: 'assistant', timestamp,
+    message: { id, model, usage }, ...extra });
+  const flash = response('flash', 'deepseek-flash', '2026-12-01T03:59:59Z',
+    { input_tokens: 100, output_tokens: 10, cache_read_input_tokens: 200, cache_creation_input_tokens: 10 });
+  const s = await setup(t, [flash]);
+  assert.equal((await s.query()).deepSeekCost, 30_800);
+  const file = await s.cacheFile();
+  const oldCheckpoint = JSON.parse(await fs.readFile(file, 'utf8'));
+  oldCheckpoint.kind = 'tokens-v1';
+  delete oldCheckpoint.deepSeekCost;
+  delete oldCheckpoint.deepSeekUnpriced;
+  oldCheckpoint.seen = Object.fromEntries(Object.entries(oldCheckpoint.seen).map(([id, values]) => [id, values.slice(0, 4)]));
+  await fs.writeFile(file, JSON.stringify(oldCheckpoint));
+  assert.equal((await s.query()).deepSeekCost, 30_800);
+
+  const later = '2026-12-01T04:00:01Z';
+  await s.append([
+    response('flash', 'deepseek-flash', later, { output_tokens: 50 }),
+    response('pro', 'deepseek-v4-pro', later, { input_tokens: 100, output_tokens: 50 }),
+    response('unknown', 'deepseek-unknown', later, { input_tokens: 100, output_tokens: 50 }),
+    response('side', 'deepseek-v4-pro', later, { input_tokens: 100 }, { isSidechain: true }),
+    response('other', 'glm-4.6', later, { output_tokens: 50 }),
+  ]);
+  const totals = await s.query();
+  assert.equal(totals.deepSeekCost, 175_300);
+  assert.equal(totals.deepSeekUnpriced, 1);
+  assert.deepEqual(await s.query(), totals);
+});
+
 test('append resumes from a persisted byte offset and keeps deduplication across invocations', async (t) => {
   const s = await setup(t, [assistant('a')]);
   await s.query();

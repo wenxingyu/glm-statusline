@@ -46,7 +46,7 @@ test('setup initializes a new configuration and repeat setup preserves user pref
   assert.equal(initial.configBackupPath, null);
   assert.equal(JSON.parse(await fs.readFile(initial.configPath, 'utf8')).lang, 'auto');
   assert.deepEqual(JSON.parse(await fs.readFile(initial.configPath, 'utf8')).segments,
-    ['model', 'dir', 'git', 'ctx', 'tok', 'speed', 'auto']);
+    ['model', 'dir', 'git', 'ctx', 'tok', 'cost', 'speed', 'auto']);
   const config = JSON.stringify({ segments: ['glm'], glm: { showBalance: false }, lang: 'en' });
   await fs.writeFile(initial.configPath, config);
   const second = await setup({ claudeDir });
@@ -142,7 +142,7 @@ test('installed setup reports the config backup and subsequent setup preserves e
   const options = { encoding: 'utf8', timeout: 10000, env: { ...process.env, HOME: home, USERPROFILE: home } };
   const output = execFileSync(process.execPath, [script, '--setup'], options);
   assert.match(output, /glm-statusline\.json\.backup-/);
-  assert.match(output, /启用 tok、speed 和 auto/);
+  assert.match(output, /启用 tok、cost、speed 和 auto/);
   const backup = (await fs.readdir(claudeDir)).find((name) => name.startsWith('glm-statusline.json.backup-'));
   assert.equal(await fs.readFile(path.join(claudeDir, backup), 'utf8'), original);
   await fs.writeFile(configPath, original);

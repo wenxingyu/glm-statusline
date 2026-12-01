@@ -1,5 +1,5 @@
 {
-  "segments": ["model", "dir", "git", "ctx", "tok", "speed", "auto"],
+  "segments": ["model", "dir", "git", "ctx", "tok", "cost", "speed", "auto"],
   "lang": "auto",
   "minimax": { "platform": "auto", "model": "auto", "level": "auto", "showLevel": true },
   "glm": {

@@ -4,13 +4,16 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { writeCache, acquireLock, recoverLock } from './cache.mjs';
+import { deepSeekPriceTier, deepSeekCostUnits, DEEPSEEK_MAX_PRICE_TIER } from './deepseek-pricing.mjs';
 
 const FIELDS = ['input_tokens', 'output_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens'];
 const CHECKPOINT_BYTES = 8 * 1024 * 1024;
 const validNumber = (n) => Number.isSafeInteger(n) && n >= 0;
 const hash = (s) => createHash('sha256').update(s).digest('hex');
-const empty = () => ({ kind: 'tokens-v1', offset: 0, totals: [0, 0, 0, 0], seen: {},
-  samples: [], maxTimestamp: 0, skipping: false, records: 0 });
+const empty = () => ({ kind: 'tokens-v2', offset: 0, totals: [0, 0, 0, 0], seen: {},
+  deepSeekCost: 0, deepSeekUnpriced: 0, samples: [], maxTimestamp: 0, skipping: false, records: 0 });
+
+const unpriced = (values) => values?.[4] === 0 && values.some((n) => n > 0);
 
 function consume(line, state) {
   let record;
@@ -33,6 +36,16 @@ function consume(line, state) {
   const totals = state.totals.map((v, i) => v + next[i] - (old?.[i] ?? 0));
   if (!totals.every(validNumber)) return;
   state.totals = totals;
+  // 后续 usage 更新沿用首个有效档位，避免跨峰谷的多条记录重复计费或变价。
+  const oldTier = old?.[4];
+  const tier = oldTier > 0 ? oldTier : deepSeekPriceTier(record.message?.model, timestamp) ?? oldTier;
+  if (tier != null) {
+    if (tier > 0) {
+      state.deepSeekCost += deepSeekCostUnits(tier, next) - (oldTier > 0 ? deepSeekCostUnits(tier, old) : 0);
+    }
+    next.push(tier);
+    state.deepSeekUnpriced += Number(unpriced(next)) - Number(unpriced(old));
+  }
   if (id) state.seen[id] = next;
   if (!old) state.records++;
   const sample = id && state.samples.find((s) => s.id === id);
@@ -47,6 +60,7 @@ function result(state, size) {
   if (!state.records) return null;
   const [input, output, cacheRead, cacheCreation] = state.totals;
   return { input, output, cacheRead, cacheCreation, total: input + output + cacheRead + cacheCreation,
+    deepSeekCost: state.deepSeekCost, deepSeekUnpriced: state.deepSeekUnpriced,
     samples: state.samples, partial: state.offset < size };
 }
 
@@ -59,18 +73,20 @@ async function fingerprint(fh, offset) {
 
 function validTotals(c) {
   return validNumber(c.offset) && validNumber(c.records) &&
+    Number.isFinite(c.deepSeekCost) && c.deepSeekCost >= 0 && validNumber(c.deepSeekUnpriced) &&
     Array.isArray(c.totals) && c.totals.length === 4 && c.totals.every(validNumber) &&
     Array.isArray(c.samples) && c.samples.length <= 20 && c.samples.every((s) =>
       typeof s?.id === 'string' && validNumber(s.tokens) && Number.isFinite(s.ms) && s.ms > 0);
 }
 
 function validCache(c) {
-  if (c?.version !== 2 || c.kind !== 'tokens-v1' || !validTotals(c) ||
+  if (c?.version !== 2 || c.kind !== 'tokens-v2' || !validTotals(c) ||
     !Number.isFinite(c.maxTimestamp) || typeof c.skipping !== 'boolean' ||
     !c.seen || typeof c.seen !== 'object' || Array.isArray(c.seen)) return false;
   for (const key of Object.keys(c.seen)) {
     const values = c.seen[key];
-    if (!Array.isArray(values) || values.length !== 4 || !values.every(validNumber)) return false;
+    if (!Array.isArray(values) || values.length < 4 || values.length > 5 || !values.every(validNumber) ||
+      values[4] > DEEPSEEK_MAX_PRICE_TIER) return false;
   }
   return true;
 }
@@ -88,7 +104,7 @@ async function matchesTranscript(fh, state) {
 async function readSummary(file, summaryFile, fh, stat) {
   try {
     const summary = JSON.parse(await fs.readFile(summaryFile, 'utf8'));
-    if (summary?.version !== 2 || summary.kind !== 'tokens-summary-v1' ||
+    if (summary?.version !== 2 || summary.kind !== 'tokens-summary-v2' ||
       summary.transcript !== fileStamp(stat) || summary.offset !== stat.size || !validTotals(summary)) return null;
     // 摘要与完整检查点绑定。写入中断或检查点被替换时回到原有校验流程。
     if (summary.checkpoint === fileStamp(await fs.stat(file)) && await matchesTranscript(fh, summary)) return summary;
@@ -127,10 +143,10 @@ export async function tokenTotals(transcriptPath, {
     const state = await read();
     const saveSummary = async () => {
       if (state.offset !== stat.size) return;
-      const { offset, totals, records, samples, anchor, head } = state;
+      const { offset, totals, records, deepSeekCost, deepSeekUnpriced, samples, anchor, head } = state;
       const checkpoint = await fs.stat(file).catch(() => null);
-      if (checkpoint) await writeCache(summaryFile, { kind: 'tokens-summary-v1', offset, totals, records, samples,
-        anchor, head, transcript: fileStamp(stat), checkpoint: fileStamp(checkpoint) });
+      if (checkpoint) await writeCache(summaryFile, { kind: 'tokens-summary-v2', offset, totals, records,
+        deepSeekCost, deepSeekUnpriced, samples, anchor, head, transcript: fileStamp(stat), checkpoint: fileStamp(checkpoint) });
     };
     if (state.version === 2 && state.offset === stat.size) {
       await saveSummary();

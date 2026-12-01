@@ -1,6 +1,6 @@
 {
   "name": "@wenxingyu/glm-statusline",
-  "version": "1.0.13",
+  "version": "1.0.14",
   "description": "Claude Code status line with automatic GLM, DeepSeek and MiniMax detection, quota, balance and session usage",
   "keywords": [
     "claude-code",
@@ -25,6 +25,7 @@
     "cache.mjs",
     "tokens.mjs",
     "deepseek.mjs",
+    "deepseek-pricing.mjs",
     "minimax.mjs",
     "proxy.mjs",
     "setup.mjs",

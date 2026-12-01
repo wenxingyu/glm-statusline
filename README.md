@@ -22,12 +22,13 @@ GLM-4.6 | glm-statusline | main | ctx 87% | PRO 5h 62% (2h12m) · 周 88% (3d4h)
 默认启用会话用量与估算生成速度，显示示例（配置见下方）：
 
 ```text
-deepseek-flash[1m] | glm-statusline | ctx ~82% | tok 11.9M ↑104.7k ↓94.5k ⚡11.7M | 150 tok/s | ¥97.81
+deepseek-flash[1m] | glm-statusline | ctx ~82% | tok 11.9M ↑104.7k ↓94.5k ⚡11.7M | ¥0.7175 | 150 tok/s | ¥97.81
 ```
 
 - `tok`：整个主会话的累计用量，`↑` 为输入，`↓` 为输出，`⚡` 为缓存读取与创建之和。
 - `speed`：最近 5 次响应的估算生成速度，可用 `speedSamples` 调整到 1–20。
 - `deepseek`：DeepSeek 可用余额，支持人民币和美元；断网时可显示带「缓存」标记的旧余额。
+- `cost`：直连 DeepSeek 官方 API 时，显示当前主会话的人民币 token 费用估算。
 - `minimax`：MiniMax M Plan 的 5 小时及每周剩余额度，支持国内与国际平台。
 - 深色终端按 `COLORFGBG` 的背景色选择亮色；支持 256 色时使用更清晰的蓝、紫、红色。
 
@@ -35,6 +36,7 @@ deepseek-flash[1m] | glm-statusline | ctx ~82% | tok 11.9M ↑104.7k ↓94.5k �
 
 | 版本 | 主要变化 | 哪些用户建议升级 |
 |---|---|---|
+| **1.0.14** · 2026-12-01 | 新增可配置的 `cost` 分段，按 DeepSeek 官方峰谷价估算会话 token 费用 | 直连 DeepSeek 官方 API 的用户，已有配置可添加 `cost` |
 | **1.0.13** · 2026-11-28 | 加快长会话统计、启动和历史上下文扫描，过期额度可在后台刷新 | 所有用户，尤其是长会话或接口延迟较高的用户 |
 | **1.0.12** · 2026-11-27 | Git worktree 改用 `🌳` 图标，终端背景未知时目录名使用亮蓝色 | 使用 worktree 或深色终端的用户 |
 | **1.0.11** · 2026-11-26 | Git 分段显示当前 worktree 名称，例如 `feature/login · login-review` | 使用 Claude Code worktree 会话或手动管理 Git worktree 的用户 |
@@ -57,7 +59,7 @@ npx --yes @wenxingyu/glm-statusline@latest --setup
 ```
 
 Windows PowerShell 可将 `npx` 换成 `npx.cmd`。随后重启 Claude Code 或开启新会话。
-从早于 1.0.9 的版本首次升级时，`--setup` 会先备份旧状态栏配置，再整体替换为新默认配置，自动启用 `tok`、`speed`、`auto`。
+从早于 1.0.9 的版本首次升级时，`--setup` 会先备份旧状态栏配置，再整体替换为新默认配置，自动启用 `tok`、`cost`、`speed`、`auto`。
 替换仅执行一次，此后重复安装保留用户修改；仅升级全局 npm 包不会更新已部署的运行文件。
 
 ## 安装
@@ -153,7 +155,7 @@ Claude Code 在 Windows 上有 Git Bash 时使用 Git Bash，没有时使用 Pow
 
 | 字段 | 默认 | 说明 |
 |---|---|---|
-| `segments` | `["model","dir","git","ctx","tok","speed","auto"]` | 分段及顺序；`tok` 会话用量、`speed` 估算生成速度默认启用；`auto` 按接口域名自动选择服务商，也可使用 `glm`、`deepseek`、`minimax` 固定服务商 |
+| `segments` | `["model","dir","git","ctx","tok","cost","speed","auto"]` | 分段及顺序。`tok` 显示会话用量，`cost` 显示 DeepSeek 会话费用，`speed` 显示估算生成速度。`auto` 按接口域名选择服务商，也可用 `glm`、`deepseek`、`minimax` 固定服务商 |
 | `lang` | `auto` | 自动选择标签和状态提示语言；`zh` 固定中文（周），`en` 固定英文（wk） |
 | `glm.platform` | `auto` | `cn`（open.bigmodel.cn）/ `en`（api.z.ai）/ `auto`（按 `ANTHROPIC_BASE_URL` 判断） |
 | `glm.showBalance` | `true` | 是否查询并显示按量付费余额 |
@@ -177,7 +179,7 @@ Claude Code 在 Windows 上有 Git Bash 时使用 Git Bash，没有时使用 Pow
 
 ```json
 {
-  "segments": ["model", "dir", "git", "ctx", "tok", "speed", "auto"]
+  "segments": ["model", "dir", "git", "ctx", "tok", "cost", "speed", "auto"]
 }
 ```
 
@@ -216,7 +218,7 @@ claude --settings ./glm.json
 各文件使用同一种认证变量名可避免 Claude Code 同时检测到两种通用 Key 的提示。
 在终端独立运行 `glm-statusline --query` 时，查询使用该进程的环境和全局设置。
 
-新安装默认启用 `tok`、`speed` 和 `auto`；不需要会话用量或速度时，可移除对应分段。
+新安装默认启用 `tok`、`cost`、`speed` 和 `auto`。可以在 `segments` 中添加、移除或移动 `cost`，已有配置可直接添加该项。
 本次升级运行 `--setup` 时会备份并替换旧状态栏配置，自动启用上述默认显示；
 此后可自由调整分段，重复安装保留调整后的配置。
 
@@ -272,7 +274,7 @@ MiniMax 没有显示档位时保留 `MiniMax` 名称。未配置 Key、查询失
 
 ```json
 {
-  "segments": ["model", "dir", "ctx", "tok", "speed", "deepseek"],
+  "segments": ["model", "dir", "ctx", "tok", "cost", "speed", "deepseek"],
   "lang": "auto",
   "speedSamples": 5
 }
@@ -292,6 +294,11 @@ Claude settings.env 中的 `GLM_API_KEY` / `DEEPSEEK_API_KEY`，进程环境优�
 总量包含输入、输出、缓存读取与缓存创建，不是当前上下文大小，`/compact` 不清零。
 缺少 transcript 或有效用量时显示 `tok --`。不包含其他 transcript 文件中的用量。
 
+直连 `api.deepseek.com` 时，`cost` 按每次响应记录的模型、缓存命中输入、未命中输入与输出累计人民币费用。
+峰谷价按响应首条可计价记录的北京时间判断，工作日 9:00–12:00、14:00–18:00 为高峰，周末及法定节假日按空闲价。
+内置 V4.1 Flash（含旧 Flash 名）与 V4 Pro 的现行费率，以及 2026–2027 年法定节假日。[DeepSeek 官网价格](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)
+超出价格或节假日表覆盖范围的 DeepSeek 用量会跳过；已估算其中一部分时在费用后标注「部分」。金额仅覆盖主会话日志中可计价的模型 token。
+
 首次扫描按字节增量读取，单次最多 32 MiB，长扫描约每 8 MiB 保存断点；每次调用结束也保存进度。
 扫描未完成时总量前标 `~`，未以换行结束的记录等待写完再计入。超过 8 MiB 的单行会跳过。
 缓存保存偏移、累计值、响应 ID 哈希及最近 20 个速度样本，不保存消息内容；
@@ -300,7 +307,7 @@ Claude settings.env 中的 `GLM_API_KEY` / `DEEPSEEK_API_KEY`，进程环境优�
 速度样本使用“响应首条记录时间 − 此前主会话最大时间戳”估算耗时，
 展示最近 `speedSamples` 个有效样本的总输出 token / 总秒数，避免直接平均单次速度。
 该时间间隔可能包含网络、工具等待或用户停顿，属于估算吞吐量，不能视为精确的模型解码速度。
-没有可靠时间戳或有效输出时显示 `-- tok/s`。只启用 `tok` / `speed` 中任意一项时才扫描累计用量。
+没有可靠时间戳或有效输出时显示 `-- tok/s`。启用 `tok`、`speed` 或可显示的 `cost` 时扫描累计用量。
 
 深色背景由 `COLORFGBG` 最后一项识别；256 色能力由 `TERM` / `COLORTERM` 判断。
 深色终端分别使用蓝 75、紫 177、红 203；无 256 色时退回亮色 16 色，浅色背景使用原标准色。
@@ -397,11 +404,11 @@ Windows PowerShell，检测到 PowerShell 7 或 Git Bash 时也会验证。
 脚本使用独立临时目录和模拟 Key，不访问真实账户或网络；耗时受系统、磁盘、Node 版本影响。
 
 状态栏各分段独立执行 I/O，多个服务商并发查询，输出仍按 `segments` 顺序；
-`tok` 和 `speed` 共用一次会话扫描。额度缓存达到 TTL 后，如果即将刷新的各项都有 `staleSeconds` 内的旧值，状态栏先显示缓存，再由独立进程刷新。
+`tok`、`cost` 和 `speed` 共用一次会话扫描。额度缓存达到 TTL 后，如果即将刷新的各项都有 `staleSeconds` 内的旧值，状态栏先显示缓存，再由独立进程刷新。
 首次查询、没有可用旧值或 `cacheTtlSeconds` 为 `0` 时仍等待接口，慢接口可能等待到 `timeoutMs`。
 `auto` 只选择一家服务商，因此多服务商并发主要改善手动启用多家时的刷新速度。
 
-会话记录按偏移增量扫描。文件未变化时，`tok` / `speed` 读取一份小摘要；有新增记录时才加载完整去重表。
+会话记录按偏移增量扫描。文件未变化时，`tok`、`cost` 和 `speed` 读取同一份摘要。有新增记录时才加载完整去重表。
 长会话追加记录仍有缓存解析和写入成本。`ctx` 仅在缺少实时上下文数据时倒序读取历史，每段最多读取一次，最多追溯 4 MiB。
 
 ## 自动发布到 npm

@@ -256,8 +256,8 @@ test('transcript scanning is bounded and percentages cannot go below zero', asyn
 });
 
 test('optional segments preserve order and speedSamples accepts only one through twenty', () => {
-  assert.deepEqual(normalizeConfig({ segments: ['speed', 'tok', 'deepseek', 'glm', 'speed'] }).segments,
-    ['speed', 'tok', 'deepseek', 'glm']);
+  assert.deepEqual(normalizeConfig({ segments: ['speed', 'cost', 'tok', 'deepseek', 'glm', 'speed', 'cost'] }).segments,
+    ['speed', 'cost', 'tok', 'deepseek', 'glm']);
   for (const value of [0, -1, '5', null, Infinity, 21]) assert.equal(normalizeConfig({ speedSamples: value }).speedSamples, 5);
   assert.equal(normalizeConfig({ speedSamples: 20 }).speedSamples, 20);
 });
@@ -362,14 +362,14 @@ test('auto follows the session URL and deduplicates in display order', () => {
   assert.deepEqual(resolveSegments(config, settings, current), ['glm', 'model', 'deepseek']);
   assert.deepEqual(resolveSegments(normalizeConfig({ segments: ['deepseek', 'model', 'auto'] }),
     { ANTHROPIC_BASE_URL: 'https://api.deepseek.com' }, {}), ['deepseek', 'model']);
-  assert.deepEqual(normalizeConfig({}).segments, ['model', 'dir', 'git', 'ctx', 'tok', 'speed', 'auto']);
+  assert.deepEqual(normalizeConfig({}).segments, ['model', 'dir', 'git', 'ctx', 'tok', 'cost', 'speed', 'auto']);
 });
 
 test('MiniMax cn URL enables auto and preserves the shared Claude credential', () => {
   const env = { ANTHROPIC_BASE_URL: 'https://api.minimax.cn/anthropic', ANTHROPIC_AUTH_TOKEN: 'fixture-minimax-key' };
   assert.equal(detectProvider(env.ANTHROPIC_BASE_URL), 'minimax');
   assert.deepEqual(resolveSegments(normalizeConfig({}), env, {}),
-    ['model', 'dir', 'git', 'ctx', 'tok', 'speed', 'minimax']);
+    ['model', 'dir', 'git', 'ctx', 'tok', 'cost', 'speed', 'minimax']);
   assert.deepEqual(resolveCredential('minimax', env, {}), { key: 'fixture-minimax-key', mismatch: false });
 });
 
@@ -401,6 +401,31 @@ test('token and speed segments render session totals, weighted speed and missing
   const config = normalizeConfig({ segments: ['tok', 'speed'] });
   assert.equal(strip(await render({ transcript_path: file }, config)), 'tok 1.4k ↑100 ↓300 ⚡1.0k | 150 tok/s');
   assert.equal(strip(await render({}, config)), 'tok -- | -- tok/s');
+});
+
+test('the cost segment works alone, follows segment order and estimates official DeepSeek costs only', async (t) => {
+  const oldBase = process.env.ANTHROPIC_BASE_URL;
+  t.after(() => { if (oldBase === undefined) delete process.env.ANTHROPIC_BASE_URL; else process.env.ANTHROPIC_BASE_URL = oldBase; });
+  delete process.env.ANTHROPIC_BASE_URL;
+  const readFile = fs.readFile.bind(fs);
+  t.mock.method(fs, 'readFile', async (file, ...args) => String(file).endsWith('settings.json')
+    ? JSON.stringify({ env: { ANTHROPIC_BASE_URL: 'https://api.deepseek.com/anthropic' } }) : readFile(file, ...args));
+  const file = await transcript(t, [
+    JSON.stringify({ type: 'assistant', timestamp: '2026-12-01T03:00:00Z',
+      message: { id: 'a', model: 'deepseek-flash', usage: { output_tokens: 1000 } } }),
+    JSON.stringify({ type: 'assistant', timestamp: '2026-12-01T03:00:01Z',
+      message: { id: 'b', model: 'deepseek-unknown', usage: { output_tokens: 1000 } } }), '',
+  ].join('\n'));
+  const input = { model: { id: 'deepseek-flash[1m]' }, transcript_path: file };
+  const preview = async (segments, data = input) => strip(await render(data, normalizeConfig({ segments, lang: 'zh' })));
+  assert.equal(await preview(['tok', 'cost']), 'tok 2.0k ↑0 ↓2.0k ⚡0 | ¥0.0080（部分）');
+  assert.equal(await preview(['cost', 'tok']), '¥0.0080（部分） | tok 2.0k ↑0 ↓2.0k ⚡0');
+  assert.equal(await preview(['cost']), '¥0.0080（部分）');
+  assert.equal(await preview(['tok']), 'tok 2.0k ↑0 ↓2.0k ⚡0');
+  assert.equal(await preview(['cost'], { model: input.model }), '--');
+  process.env.ANTHROPIC_BASE_URL = 'https://gateway.example.com/anthropic';
+  assert.equal(await preview(['tok', 'cost']), 'tok 2.0k ↑0 ↓2.0k ⚡0');
+  assert.equal(await preview(['cost']), '');
 });
 
 test('DeepSeek balances preserve currencies and visibly mark offline fallback', () => {
