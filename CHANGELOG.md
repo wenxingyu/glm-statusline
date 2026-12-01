@@ -10,8 +10,17 @@ npx --yes @wenxingyu/glm-statusline@latest --setup
 ```
 
 Windows PowerShell 可使用 `npx.cmd`。完成后重启 Claude Code 或开启新会话。
-从旧版首次升级至 1.0.9 时，会先备份旧状态栏配置，再整体替换为新默认配置；此后重复安装保留用户修改。
+从旧版首次升级至 1.0.9 时，会先备份旧状态栏配置，再整体替换为新默认配置。
 替换 Claude 状态栏命令前仍会备份原设置。
+
+## 1.0.15 - 2026-12-01
+
+- DeepSeek 会话费用随 `tok` 分段显示，例如 `⚡11.7M · ¥0.7175`。可将 `deepseek.showCost` 设为 `false` 单独隐藏费用。
+- 升级时会备份包含旧版 `cost` 分段的配置并打印路径。迁移保留已有 `tok` 的位置，缺少 `tok` 时沿用旧版 `cost` 的位置。
+
+**升级提示**
+
+运行 `npx --yes @wenxingyu/glm-statusline@1.0.15 --setup` 更新运行文件和默认位置的用户配置，再开启新的 Claude Code 会话。
 
 ## 1.0.14 - 2026-12-01
 

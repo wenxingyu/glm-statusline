@@ -3,10 +3,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { migrateCostSegments } from './config.mjs';
 
 const SOURCE_DIR = path.dirname(fileURLToPath(import.meta.url));
 const RUNTIME_FILES = ['statusline.mjs', 'glm.mjs', 'deepseek.mjs', 'deepseek-pricing.mjs', 'minimax.mjs', 'tokens.mjs', 'cache.mjs',
-  'proxy.mjs', 'setup.mjs', 'package.json', 'config.json', 'LICENSE'];
+  'proxy.mjs', 'setup.mjs', 'package.json', 'config.mjs', 'config.json', 'LICENSE'];
+const CONFIG_REVISION = 2;
 
 function shellQuote(value) {
   if (process.platform === 'win32') {
@@ -35,11 +37,21 @@ async function atomicWrite(file, contents) {
   }
 }
 
+function migrateLegacyCostConfig(original) {
+  let config;
+  try { config = JSON.parse(original.toString('utf8').replace(/^\uFEFF/, '')); } catch { return null; }
+  const current = config?.segments;
+  const migrated = migrateCostSegments(current);
+  if (migrated === current) return null;
+  config.segments = migrated;
+  return `${JSON.stringify(config, null, 2)}\n`;
+}
+
 async function installConfig(configPath, installDir) {
-  // 独立记录这次迁移；用户之后编辑或恢复配置，不会再次触发覆盖。
+  // 按版本记录迁移，用户之后编辑或恢复配置时不重复执行。
   const statePath = path.join(installDir, 'setup-state.json');
   const stateBytes = await readOptional(statePath);
-  let state = {};
+  let state = { configRevision: 0 };
   if (stateBytes !== null) {
     try { state = JSON.parse(stateBytes.toString('utf8')); } catch {
       throw new Error(`安装状态不是有效 JSON，请先修复：${statePath}`);
@@ -49,19 +61,22 @@ async function installConfig(configPath, installDir) {
     }
   }
   const original = await readOptional(configPath);
-  const migrate = stateBytes === null;
+  const migrated = original !== null && state.configRevision === 1 ? migrateLegacyCostConfig(original) : null;
+  const next = original === null || state.configRevision === 0
+    ? await fs.readFile(path.join(SOURCE_DIR, 'config.json')) : migrated;
   let configBackupPath = null;
-  if (original === null || migrate) {
-    const defaults = await fs.readFile(path.join(SOURCE_DIR, 'config.json'));
+  if (next !== null) {
     if (original !== null) {
       configBackupPath = `${configPath}.backup-${Date.now()}-${randomUUID()}`;
       // 原始字节备份成功后才替换；即使旧 JSON 损坏也能完整恢复。
       await fs.writeFile(configBackupPath, original, { flag: 'wx', mode: 0o600 });
     }
-    await atomicWrite(configPath, defaults);
+    await atomicWrite(configPath, next);
   }
-  if (migrate) await atomicWrite(statePath, `${JSON.stringify({ configRevision: 1 })}\n`);
-  return configBackupPath;
+  if (state.configRevision < CONFIG_REVISION) {
+    await atomicWrite(statePath, `${JSON.stringify({ ...state, configRevision: CONFIG_REVISION })}\n`);
+  }
+  return { configBackupPath, costMigrated: migrated !== null };
 }
 
 export async function setup({ claudeDir = path.join(os.homedir(), '.claude') } = {}) {
@@ -95,7 +110,7 @@ export async function setup({ claudeDir = path.join(os.homedir(), '.claude') } =
     const destination = path.join(installDir, file);
     if (source !== destination) await fs.copyFile(source, destination);
   }
-  const configBackupPath = await installConfig(configPath, installDir);
+  const { configBackupPath, costMigrated } = await installConfig(configPath, installDir);
 
   let backupPath = null;
   if (settings.statusLine?.type !== 'command' || settings.statusLine?.command !== command) {
@@ -106,5 +121,5 @@ export async function setup({ claudeDir = path.join(os.homedir(), '.claude') } =
     settings.statusLine = { type: 'command', command };
     await atomicWrite(settingsPath, `${JSON.stringify(settings, null, 2)}\n`);
   }
-  return { settingsPath, configPath, backupPath, configBackupPath, installDir };
+  return { settingsPath, configPath, backupPath, configBackupPath, costMigrated, installDir };
 }

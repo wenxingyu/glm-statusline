@@ -1,6 +1,7 @@
 {
-  "segments": ["model", "dir", "git", "ctx", "tok", "cost", "speed", "auto"],
+  "segments": ["model", "dir", "git", "ctx", "tok", "speed", "auto"],
   "lang": "auto",
+  "deepseek": { "showCost": true },
   "minimax": { "platform": "auto", "model": "auto", "level": "auto", "showLevel": true },
   "glm": {
     "platform": "auto",

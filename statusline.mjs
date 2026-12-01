@@ -15,6 +15,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { migrateCostSegments } from './config.mjs';
 import { DEEPSEEK_COST_UNITS_PER_YUAN } from './deepseek-pricing.mjs';
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -49,8 +50,9 @@ export function shade(name, env = process.env) {
 
 // ── 配置 ────────────────────────────────────────────────────
 const DEFAULTS = {
-  segments: ['model', 'dir', 'git', 'ctx', 'tok', 'cost', 'speed', 'auto'], // 要显示的分段，按顺序
+  segments: ['model', 'dir', 'git', 'ctx', 'tok', 'speed', 'auto'], // 要显示的分段，按顺序
   lang: 'auto',                                     // auto | zh | en
+  deepseek: { showCost: true },
   minimax: { platform: 'auto', model: 'auto', level: 'auto', showLevel: true },
   glm: {
     platform: 'auto',   // auto | cn | en（auto 时按 ANTHROPIC_BASE_URL 判断）
@@ -66,16 +68,19 @@ const DEFAULTS = {
 
 export function normalizeConfig(user) {
   if (!user || typeof user !== 'object' || Array.isArray(user)) user = {};
+  const segments = migrateCostSegments(user.segments);
+  const showCost = user.deepseek?.showCost;
   const glm = user.glm ?? {};
   const minimax = user.minimax ?? {};
   const number = (key, min = 0, max = Number.MAX_SAFE_INTEGER) =>
     Number.isFinite(user[key]) && user[key] >= min && user[key] <= max
       ? user[key] : DEFAULTS[key];
   return {
-    segments: Array.isArray(user.segments)
-      ? [...new Set(user.segments.filter((s) => DEFAULTS.segments.includes(s) || PROVIDERS.includes(s)))]
+    segments: Array.isArray(segments)
+      ? [...new Set(segments.filter((s) => DEFAULTS.segments.includes(s) || PROVIDERS.includes(s)))]
       : [...DEFAULTS.segments],
     lang: ['auto', 'zh', 'en'].includes(user.lang) ? user.lang : DEFAULTS.lang,
+    deepseek: { showCost: typeof showCost === 'boolean' ? showCost : DEFAULTS.deepseek.showCost },
     minimax: {
       platform: ['auto', 'cn', 'en'].includes(minimax.platform) ? minimax.platform : DEFAULTS.minimax.platform,
       model: typeof minimax.model === 'string' && minimax.model.trim() ? minimax.model.trim() : DEFAULTS.minimax.model,
@@ -524,14 +529,11 @@ export async function render(input, config, { background = false } = {}) {
   const parts = {};
   let settingsPromise;
   const settings = () => settingsPromise ??= config._demo ? Promise.resolve({}) : loadClaudeSettingsEnv();
-  const costEnabled = !config._demo && config.segments.includes('cost')
-    ? settings().then((env) => detectProvider(resolveBaseUrl(env, process.env)) === 'deepseek')
-    : null;
-  const readTotals = () => config._demo ? { total: 11_900_000, input: 104700, output: 94500,
-    cacheRead: 11_700_000, cacheCreation: 800, samples: [{ tokens: 1500, ms: 10000 }] }
-    : input.transcript_path ? import('./tokens.mjs').then(({ tokenTotals }) => tokenTotals(input.transcript_path)) : null;
   const totalsPromise = config.segments.includes('tok') || config.segments.includes('speed')
-    ? readTotals() : costEnabled?.then((enabled) => enabled ? readTotals() : null);
+    ? (config._demo ? { total: 11_900_000, input: 104700, output: 94500,
+      cacheRead: 11_700_000, cacheCreation: 800, samples: [{ tokens: 1500, ms: 10000 }] }
+      : input.transcript_path ? import('./tokens.mjs').then(({ tokenTotals }) => tokenTotals(input.transcript_path)) : null)
+    : null;
   const providersPromise = config.segments.some((s) => s === 'auto' || PROVIDERS.includes(s))
     ? (async () => {
       const env = await settings();
@@ -551,7 +553,7 @@ export async function render(input, config, { background = false } = {}) {
       return segments;
     })() : config.segments;
 
-  // 最终按配置顺序输出。tok、cost 和 speed 共用一次会话扫描。
+  // 最终按配置顺序输出。tok 和 speed 共用一次会话扫描。
   const localParts = Promise.all(config.segments.map(async (seg) => {
     switch (seg) {
       case 'model': {
@@ -587,19 +589,16 @@ export async function render(input, config, { background = false } = {}) {
         parts.tok = totals ? paint(`tok ${totals.partial ? '~' : ''}${fmtTokens(totals.total)} ` +
           `↑${fmtTokens(totals.input)} ↓${fmtTokens(totals.output)} ` +
           `⚡${fmtTokens(totals.cacheRead + totals.cacheCreation)}`, C.cyan) : paint('tok --', C.dim);
-        break;
-      }
-      case 'cost': {
-        if (!(await costEnabled)) break;
-        const totals = await totalsPromise;
+        if (config._demo || config.deepseek?.showCost === false) break;
         const model = input.model?.id || input.model?.display_name || '';
         const hasDeepSeekUsage = totals?.deepSeekCost > 0 || totals?.deepSeekUnpriced > 0;
         if (!hasDeepSeekUsage && !/^deepseek-/i.test(model)) break;
+        if (detectProvider(resolveBaseUrl(await settings(), process.env)) !== 'deepseek') break;
         const yuan = (totals?.deepSeekCost ?? 0) / DEEPSEEK_COST_UNITS_PER_YUAN;
         const amount = yuan === 0 ? '--' : yuan < 0.0001 ? '<¥0.0001' : `¥${yuan.toFixed(4)}`;
         const partial = yuan > 0 && (totals.partial || totals.deepSeekUnpriced > 0);
         const suffix = partial ? (config.lang === 'zh' ? '（部分）' : ' (partial)') : '';
-        parts.cost = paint(`${amount}${suffix}`, yuan > 0 ? C.cyan : C.dim);
+        parts.tok += paint(' · ', C.dim) + paint(`${amount}${suffix}`, yuan > 0 ? C.cyan : C.dim);
         break;
       }
       case 'speed': {
@@ -656,7 +655,8 @@ async function main() {
     console.log(`用户配置：${result.configPath}`);
     if (result.configBackupPath) {
       console.log(`原状态栏配置备份：${result.configBackupPath}`);
-      console.log('状态栏配置已替换为默认配置，启用 tok、cost、speed 和 auto。');
+      console.log(result.costMigrated ? 'DeepSeek 费用已合并到 tok 分段。'
+        : '状态栏配置已替换为默认配置，启用 tok、speed 和 auto。');
     }
     if (result.backupPath) console.log(`原设置备份：${result.backupPath}`);
     console.log('重启 Claude Code 或开启新会话即可生效。');

@@ -46,7 +46,8 @@ test('setup initializes a new configuration and repeat setup preserves user pref
   assert.equal(initial.configBackupPath, null);
   assert.equal(JSON.parse(await fs.readFile(initial.configPath, 'utf8')).lang, 'auto');
   assert.deepEqual(JSON.parse(await fs.readFile(initial.configPath, 'utf8')).segments,
-    ['model', 'dir', 'git', 'ctx', 'tok', 'cost', 'speed', 'auto']);
+    ['model', 'dir', 'git', 'ctx', 'tok', 'speed', 'auto']);
+  assert.equal(JSON.parse(await fs.readFile(initial.configPath, 'utf8')).deepseek.showCost, true);
   const config = JSON.stringify({ segments: ['glm'], glm: { showBalance: false }, lang: 'en' });
   await fs.writeFile(initial.configPath, config);
   const second = await setup({ claudeDir });
@@ -58,6 +59,55 @@ test('setup initializes a new configuration and repeat setup preserves user pref
   });
   assert.match(demo, /wk/);
   assert.ok(!demo.includes('¥'));
+});
+
+test('upgrade removes the standalone cost segment, backs up the original bytes and respects later edits', async (t) => {
+  const claudeDir = await temp(t);
+  const installDir = path.join(claudeDir, 'glm-statusline');
+  const configPath = path.join(claudeDir, 'glm-statusline.json');
+  const statePath = path.join(installDir, 'setup-state.json');
+  const original = Buffer.from('\uFEFF{\r\n  "segments": ["cost", "model", "tok", "speed", "auto"],\r\n  "lang": "en",\r\n  "timeoutMs": 1234,\r\n  "deepseek": {"showCost": false}\r\n}\r\n');
+  await fs.mkdir(installDir, { recursive: true });
+  await fs.writeFile(configPath, original);
+  await fs.writeFile(statePath, '{"configRevision":1}\n');
+
+  const script = fileURLToPath(new URL('../statusline.mjs', import.meta.url));
+  const home = path.dirname(claudeDir);
+  const output = execFileSync(process.execPath, [script, '--setup'], {
+    encoding: 'utf8', env: { ...process.env, HOME: home, USERPROFILE: home }, timeout: 10000,
+  });
+  assert.match(output, /DeepSeek 费用已合并到 tok 分段/);
+  const backups = (await fs.readdir(claudeDir)).filter((name) => name.startsWith('glm-statusline.json.backup-'));
+  assert.equal(backups.length, 1);
+  assert.match(output, /glm-statusline\.json\.backup-/);
+  assert.deepEqual(await fs.readFile(path.join(claudeDir, backups[0])), original);
+  assert.deepEqual(JSON.parse(await fs.readFile(configPath, 'utf8')), {
+    segments: ['model', 'tok', 'speed', 'auto'], lang: 'en', timeoutMs: 1234, deepseek: { showCost: false },
+  });
+  assert.equal(JSON.parse(await fs.readFile(statePath, 'utf8')).configRevision, 2);
+
+  const edited = '{"segments":["model","speed"],"lang":"zh"}\n';
+  await fs.writeFile(configPath, edited);
+  assert.equal((await setup({ claudeDir })).configBackupPath, null);
+  assert.equal(await fs.readFile(configPath, 'utf8'), edited);
+});
+
+test('cost migration uses the original position without tok and leaves other configs alone', async (t) => {
+  const claudeDir = await temp(t);
+  const initial = await setup({ claudeDir });
+  const statePath = path.join(initial.installDir, 'setup-state.json');
+  for (const original of ['{"segments":["tok","model"]}\n', '{"lang":"zh"}\n']) {
+    await fs.writeFile(initial.configPath, original);
+    await fs.writeFile(statePath, '{"configRevision":1}\n');
+    assert.equal((await setup({ claudeDir })).configBackupPath, null);
+    assert.equal(await fs.readFile(initial.configPath, 'utf8'), original);
+  }
+  const original = '{"segments":["model","cost","deepseek"]}\n';
+  await fs.writeFile(initial.configPath, original);
+  await fs.writeFile(statePath, '{"configRevision":1}\n');
+  const result = await setup({ claudeDir });
+  assert.equal(await fs.readFile(result.configBackupPath, 'utf8'), original);
+  assert.deepEqual(JSON.parse(await fs.readFile(initial.configPath, 'utf8')).segments, ['model', 'tok', 'deepseek']);
 });
 
 test('upgrade backs up the entire old config, replaces it once and allows restoring it', async (t) => {
@@ -142,7 +192,7 @@ test('installed setup reports the config backup and subsequent setup preserves e
   const options = { encoding: 'utf8', timeout: 10000, env: { ...process.env, HOME: home, USERPROFILE: home } };
   const output = execFileSync(process.execPath, [script, '--setup'], options);
   assert.match(output, /glm-statusline\.json\.backup-/);
-  assert.match(output, /启用 tok、cost、speed 和 auto/);
+  assert.match(output, /启用 tok、speed 和 auto/);
   const backup = (await fs.readdir(claudeDir)).find((name) => name.startsWith('glm-statusline.json.backup-'));
   assert.equal(await fs.readFile(path.join(claudeDir, backup), 'utf8'), original);
   await fs.writeFile(configPath, original);
