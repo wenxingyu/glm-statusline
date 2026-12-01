@@ -456,8 +456,8 @@ export function renderMiniMax(info, config) {
   return provider + level + parts.join(paint(' · ', C.dim));
 }
 
-const fmtTokens = (n) => n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M`
-  : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n);
+const fmtTokens = (n) => n >= 1_000_000 ? `${Number((n / 1_000_000).toFixed(1))}M`
+  : n >= 1000 ? `${Number((n / 1000).toFixed(1))}k` : String(n);
 
 function credentialMessage(provider, credential, lang) {
   const name = { glm: 'GLM', deepseek: 'DeepSeek', minimax: 'MiniMax' }[provider];
@@ -587,7 +587,7 @@ export async function render(input, config, { background = false } = {}) {
       case 'tok': {
         const totals = await totalsPromise;
         parts.tok = totals ? paint(`tok ${totals.partial ? '~' : ''}${fmtTokens(totals.total)} ` +
-          `↑${fmtTokens(totals.input)} ↓${fmtTokens(totals.output)} ` +
+          `↑${fmtTokens(totals.input)}↓${fmtTokens(totals.output)}` +
           `⚡${fmtTokens(totals.cacheRead + totals.cacheCreation)}`, C.cyan) : paint('tok --', C.dim);
         if (config._demo || config.deepseek?.showCost === false) break;
         const model = input.model?.id || input.model?.display_name || '';
@@ -595,10 +595,10 @@ export async function render(input, config, { background = false } = {}) {
         if (!hasDeepSeekUsage && !/^deepseek-/i.test(model)) break;
         if (detectProvider(resolveBaseUrl(await settings(), process.env)) !== 'deepseek') break;
         const yuan = (totals?.deepSeekCost ?? 0) / DEEPSEEK_COST_UNITS_PER_YUAN;
-        const amount = yuan === 0 ? '--' : yuan < 0.0001 ? '<¥0.0001' : `¥${yuan.toFixed(4)}`;
+        const amount = yuan === 0 ? '--' : yuan < 0.001 ? '<¥0.001' : `¥${yuan.toFixed(3)}`;
         const partial = yuan > 0 && (totals.partial || totals.deepSeekUnpriced > 0);
         const suffix = partial ? (config.lang === 'zh' ? '（部分）' : ' (partial)') : '';
-        parts.tok += paint(' · ', C.dim) + paint(`${amount}${suffix}`, yuan > 0 ? C.cyan : C.dim);
+        parts.tok += paint('·', C.dim) + paint(`${amount}${suffix}`, yuan > 0 ? C.cyan : C.dim);
         break;
       }
       case 'speed': {
