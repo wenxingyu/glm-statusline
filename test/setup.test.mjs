@@ -34,7 +34,7 @@ test('setup preserves existing settings, backs them up and deploys a working sta
     encoding: 'utf8', env: { ...process.env, GLM_STATUSLINE_CONFIG: result.configPath },
   });
   assert.match(demo, /5h 62%/);
-  assert.match(demo, /tok 11\.9M ↑104\.7k ↓94\.5k c98%/);
+  assert.match(demo, /tok 11\.9M ↑104\.7k ↓94\.5k c98\.33%/);
   assert.match(demo, /150 tok\/s/);
   assert.equal(execFileSync(process.execPath, [script, '--version'], { encoding: 'utf8' }).trim(), version);
 });
@@ -58,7 +58,7 @@ test('setup initializes a new configuration and repeat setup preserves user pref
     encoding: 'utf8', env: { ...process.env, GLM_STATUSLINE_CONFIG: initial.configPath },
   });
   assert.match(demo, /wk/);
-  assert.match(demo, /tok 11\.9M ↑104\.7k ↓94\.5k c98%/);
+  assert.match(demo, /tok 11\.9M ↑104\.7k ↓94\.5k c98\.33%/);
   assert.ok(!demo.includes('¥'));
 });
 

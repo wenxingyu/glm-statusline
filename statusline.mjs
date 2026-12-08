@@ -589,8 +589,11 @@ export async function render(input, config, { background = false } = {}) {
       case 'tok': {
         const totals = await totalsPromise;
         if (totals) {
-          const cachePct = totals.total > 0
-            ? Math.round((totals.cacheRead + totals.cacheCreation) / totals.total * 100) : 0;
+          const cacheShare = totals.total > 0
+            ? (totals.cacheRead + totals.cacheCreation) / totals.total * 100 : 0;
+          const roundedShare = cacheShare.toFixed(2);
+          const cachePct = roundedShare === '100.00' && (totals.input > 0 || totals.output > 0)
+            ? '>99.99' : roundedShare;
           parts.tok = paint(`tok ${totals.partial ? '~' : ''}${fmtTokens(totals.total)} ` +
             `↑${fmtTokens(totals.input)} ↓${fmtTokens(totals.output)} c${cachePct}%`, C.cyan);
         } else parts.tok = paint('tok --', C.dim);
