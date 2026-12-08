@@ -588,9 +588,12 @@ export async function render(input, config, { background = false } = {}) {
       }
       case 'tok': {
         const totals = await totalsPromise;
-        parts.tok = totals ? paint(`tok ${totals.partial ? '~' : ''}${fmtTokens(totals.total)} ` +
-          `↑${fmtTokens(totals.input)} ↓${fmtTokens(totals.output)} ` +
-          `C${fmtTokens(totals.cacheRead + totals.cacheCreation)}`, C.cyan) : paint('tok --', C.dim);
+        if (totals) {
+          const cachePct = totals.total > 0
+            ? Math.round((totals.cacheRead + totals.cacheCreation) / totals.total * 100) : 0;
+          parts.tok = paint(`tok ${totals.partial ? '~' : ''}${fmtTokens(totals.total)} ` +
+            `↑${fmtTokens(totals.input)} ↓${fmtTokens(totals.output)} c${cachePct}%`, C.cyan);
+        } else parts.tok = paint('tok --', C.dim);
         if (config._demo || config.deepseek?.showCost === false) break;
         const model = input.model?.id || input.model?.display_name || '';
         const hasDeepSeekUsage = totals?.deepSeekCost > 0 || totals?.deepSeekUnpriced > 0;

@@ -403,15 +403,23 @@ test('token and speed segments render session totals, weighted speed and missing
       message: { id: 'a', usage: { input_tokens: 100, output_tokens: 300, cache_read_input_tokens: 1000 } } }), '',
   ].join('\n'));
   const config = normalizeConfig({ segments: ['tok', 'speed'] });
-  assert.equal(strip(await render({ transcript_path: file }, config)), 'tok 1.4k ↑100 ↓300 C1.0k | 150 tok/s');
+  assert.equal(strip(await render({ transcript_path: file }, config)), 'tok 1.4k ↑100 ↓300 c71% | 150 tok/s');
   const agents = path.join(path.dirname(file), 'session', 'subagents');
   await fs.mkdir(agents, { recursive: true });
   await fs.writeFile(path.join(agents, 'agent-child.jsonl'), JSON.stringify({
     type: 'assistant', isSidechain: true, timestamp: '2026-10-16T00:00:03Z',
     message: { id: 'child', usage: { input_tokens: 50, output_tokens: 300, cache_creation_input_tokens: 200 } },
   }) + '\n');
-  assert.equal(strip(await render({ transcript_path: file }, config)), 'tok 1.9k ↑150 ↓600 C1.2k | 150 tok/s');
+  assert.equal(strip(await render({ transcript_path: file }, config)), 'tok 1.9k ↑150 ↓600 c62% | 150 tok/s');
   assert.equal(strip(await render({}, config)), 'tok -- | -- tok/s');
+});
+
+test('the cache share is zero when recorded token usage is zero', async (t) => {
+  const file = await transcript(t, JSON.stringify({
+    type: 'assistant', message: { id: 'a', usage: { input_tokens: 0 } },
+  }) + '\n');
+  const config = normalizeConfig({ segments: ['tok'] });
+  assert.equal(strip(await render({ transcript_path: file }, config)), 'tok 0 ↑0 ↓0 c0%');
 });
 
 test('the token segment appends official DeepSeek costs and respects the display switch', async (t) => {
@@ -436,15 +444,15 @@ test('the token segment appends official DeepSeek costs and respects the display
   const input = { model: { id: 'deepseek-flash[1m]' }, transcript_path: file };
   const preview = async (config, data = input) => strip(await render(data,
     normalizeConfig({ segments: ['tok'], lang: 'zh', ...config })));
-  assert.equal(await preview({}), 'tok 3.0k ↑0 ↓3.0k C0 · ¥0.0350（部分）');
-  assert.equal(await preview({ segments: ['cost'] }), 'tok 3.0k ↑0 ↓3.0k C0 · ¥0.0350（部分）');
+  assert.equal(await preview({}), 'tok 3.0k ↑0 ↓3.0k c0% · ¥0.0350（部分）');
+  assert.equal(await preview({ segments: ['cost'] }), 'tok 3.0k ↑0 ↓3.0k c0% · ¥0.0350（部分）');
   assert.equal(await preview({ segments: ['tok', 'cost', 'model'] }),
-    'tok 3.0k ↑0 ↓3.0k C0 · ¥0.0350（部分） | deepseek-flash[1m]');
-  assert.equal(await preview({ deepseek: { showCost: false } }), 'tok 3.0k ↑0 ↓3.0k C0');
+    'tok 3.0k ↑0 ↓3.0k c0% · ¥0.0350（部分） | deepseek-flash[1m]');
+  assert.equal(await preview({ deepseek: { showCost: false } }), 'tok 3.0k ↑0 ↓3.0k c0%');
   assert.equal(await preview({ segments: ['model'] }), 'deepseek-flash[1m]');
   assert.equal(await preview({}, { model: input.model }), 'tok -- · --');
   process.env.ANTHROPIC_BASE_URL = 'https://gateway.example.com/anthropic';
-  assert.equal(await preview({}), 'tok 3.0k ↑0 ↓3.0k C0');
+  assert.equal(await preview({}), 'tok 3.0k ↑0 ↓3.0k c0%');
 });
 
 test('DeepSeek balances preserve currencies and visibly mark offline fallback', () => {
