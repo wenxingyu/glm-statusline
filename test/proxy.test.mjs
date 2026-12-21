@@ -214,6 +214,20 @@ test('TLS hostname validation remains enabled inside the proxy tunnel', async (t
   { code: 'ERR_TLS_CERT_ALTNAME_INVALID' });
 });
 
+test('proxy preserves binary update archives and rejects unexpected update redirects', async (t) => {
+  const bytes = Buffer.from([31, 139, 8, 0, 255, 128, 0]);
+  const f = await fixture(t, { handler: (req, res) => {
+    if (req.url === '/archive') res.end(bytes);
+    else res.writeHead(302, { Location: '/archive' }).end();
+  } });
+  const options = { redirect: 'error', signal: AbortSignal.timeout(5000) };
+  const env = { HTTPS_PROXY: f.proxyUrl };
+  const response = await fetchWithProxy('https://open.bigmodel.cn/archive', options, env);
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), bytes);
+  await assert.rejects(fetchWithProxy('https://open.bigmodel.cn/redirect', options, env), /重定向/);
+  assert.equal(f.tunnels.length, 2);
+});
+
 test('redirects use the same proxy policy and strip credentials across origins', async (t) => {
   const seen = [];
   const f = await fixture(t, { handler: (req, res) => {
@@ -245,10 +259,21 @@ async function installedGlm(f, config) {
   const script = path.join(installed.installDir, 'statusline.mjs');
   return (...args) => {
     const run = promisify(execFile)(process.execPath, [script, ...args], { env, timeout: 10000 });
-    if (!args.length) run.child.stdin.end('{}');
+    if (!args.length || args[0] === '--update-worker') run.child.stdin.end('{}');
     return run;
   };
 }
+
+test('installed updater uses Claude settings to reach npm and respects proxy rejection', async (t) => {
+  const f = await fixture(t, { status: 407 });
+  const run = await installedGlm(f, {});
+  const file = path.join(f.cacheDir, 'home', '.claude', 'glm-statusline', 'update-state.json');
+  const state = JSON.parse(await fs.readFile(file, 'utf8'));
+  await fs.writeFile(file, JSON.stringify({ ...state, checkedAt: 0 }));
+  await run('--update-worker');
+  assert.deepEqual(f.tunnels.map(req => req.url), ['registry.npmjs.org:443']);
+  assert.equal(JSON.parse(await fs.readFile(file, 'utf8')).failures, 1);
+});
 
 test('installed CLI reads proxies from Claude settings for query and status line', async (t) => {
   const f = await fixture(t);

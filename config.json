@@ -1,6 +1,7 @@
 {
   "segments": ["model", "dir", "git", "ctx", "tok", "speed", "auto"],
   "lang": "auto",
+  "autoUpdate": { "enabled": true, "intervalHours": 24, "channel": "patch", "notify": true },
   "deepseek": { "showCost": true },
   "minimax": { "platform": "auto", "model": "auto", "level": "auto", "showLevel": true },
   "glm": {

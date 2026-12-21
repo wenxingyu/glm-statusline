@@ -72,6 +72,7 @@ export function normalizeConfig(user) {
   const showCost = user.deepseek?.showCost;
   const glm = user.glm ?? {};
   const minimax = user.minimax ?? {};
+  const update = user.autoUpdate ?? {};
   const number = (key, min = 0, max = Number.MAX_SAFE_INTEGER) =>
     Number.isFinite(user[key]) && user[key] >= min && user[key] <= max
       ? user[key] : DEFAULTS[key];
@@ -80,6 +81,12 @@ export function normalizeConfig(user) {
       ? [...new Set(segments.filter((s) => DEFAULTS.segments.includes(s) || PROVIDERS.includes(s)))]
       : [...DEFAULTS.segments],
     lang: ['auto', 'zh', 'en'].includes(user.lang) ? user.lang : DEFAULTS.lang,
+    autoUpdate: {
+      enabled: update !== false && update.enabled !== false,
+      notify: update.notify !== false,
+      intervalHours: Number.isFinite(update.intervalHours) && update.intervalHours >= 1 ? update.intervalHours : 24,
+      channel: update.channel === 'notify' ? 'notify' : 'patch',
+    },
     deepseek: { showCost: typeof showCost === 'boolean' ? showCost : DEFAULTS.deepseek.showCost },
     minimax: {
       platform: ['auto', 'cn', 'en'].includes(minimax.platform) ? minimax.platform : DEFAULTS.minimax.platform,
@@ -141,7 +148,7 @@ async function loadConfig() {
     } catch (e) {
       if (e.code !== 'ENOENT') {
         if (process.env.GLM_STATUSLINE_DEBUG) console.error(`读取配置失败：${file}`, e.message);
-        return normalizeConfig({});
+        return normalizeConfig({ autoUpdate: { enabled: false } });
       }
     }
   }
@@ -624,7 +631,7 @@ export async function render(input, config, { background = false } = {}) {
 }
 
 // ── 入口 ────────────────────────────────────────────────────
-async function main() {
+export async function main(installDir = SCRIPT_DIR, state) {
   const args = process.argv.slice(2);
   if (args.length === 1 && args[0] === '--refresh-worker') {
     const request = await readStdinJson();
@@ -661,6 +668,11 @@ async function main() {
     const result = await setup();
     console.log(`已配置 Claude Code：${result.settingsPath}`);
     console.log(`用户配置：${result.configPath}`);
+    const update = (await loadConfig()).autoUpdate;
+    if (update.enabled) {
+      const mode = update.channel === 'patch' ? '自动安装补丁版' : '仅提示新版本';
+      console.log(`每 ${update.intervalHours} 小时检查更新，${mode}。设置 autoUpdate.enabled 为 false 可关闭。`);
+    }
     if (result.configBackupPath) {
       console.log(`原状态栏配置备份：${result.configBackupPath}`);
       console.log(result.costMigrated ? 'DeepSeek 费用已合并到 tok 分段。'
@@ -701,7 +713,12 @@ async function main() {
   }
 
   const [input, config] = await Promise.all([readStdinJson(), loadConfig()]);
-  const line = await render(input, config, { background: true });
+  let line = await render(input, config, { background: true });
+  if (state && line) {
+    const { updateNotice } = await import('./update.mjs');
+    const notice = await updateNotice(installDir, state, config.autoUpdate, resolveLanguage(config.lang)).catch(() => '');
+    if (notice) line += paint(' | ', C.dim) + paint(notice, C.yellow);
+  }
   if (line) console.log(line);
 }
 
@@ -715,7 +732,25 @@ async function isEntryPoint(entry) {
   return same(actualEntry, actualTarget);
 }
 
-if (await isEntryPoint(process.argv[1])) main().catch((e) => {
+async function start() {
+  if (process.argv.includes('--setup') || process.argv.includes('--refresh-worker')) return main();
+  const { readState, activeRuntime, checkUpdate } = await import('./update.mjs');
+  const state = await readState(SCRIPT_DIR);
+  if (process.argv[2] === '--update-worker' && process.argv.length === 3) {
+    // 父进程写入子进程 PID 后才关闭管道。
+    await readStdinJson();
+    if (state) {
+      const { proxyEnvironment } = await import('./proxy.mjs');
+      const [config, env] = await Promise.all([loadConfig(), loadClaudeSettingsEnv()]);
+      await checkUpdate(SCRIPT_DIR, config.autoUpdate, { inherit: true, proxyEnv: proxyEnvironment(env) });
+    }
+    return;
+  }
+  const run = await activeRuntime(SCRIPT_DIR, state) ?? main;
+  return run(SCRIPT_DIR, state);
+}
+
+if (await isEntryPoint(process.argv[1])) start().catch((e) => {
   if (process.argv.length > 2) {
     console.error(e.message);
     process.exitCode = 1;

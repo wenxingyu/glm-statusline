@@ -80,11 +80,12 @@ function requestWithProxy(target, proxy, { headers, signal }) {
           response.on('data', (chunk) => chunks.push(chunk));
           response.on('error', (error) => finish(error));
           response.on('end', () => {
-            const body = Buffer.concat(chunks).toString('utf8');
+            const body = Buffer.concat(chunks);
             finish(null, { status: response.statusCode,
               ok: response.statusCode >= 200 && response.statusCode < 300,
               location: response.headers.location,
-              json: async () => JSON.parse(body),
+              json: async () => JSON.parse(body.toString('utf8')),
+              arrayBuffer: async () => body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength),
             });
           });
         });
@@ -139,6 +140,7 @@ export async function fetchWithProxy(input, options, env = process.env) {
     // NO_PROXY 明确直连，避免新版 Node 全局环境代理覆盖 settings.env 的绕过规则。
     const response = await requestWithProxy(target, proxy, { ...options, headers });
     if (![301, 302, 303, 307, 308].includes(response.status) || !response.location) return response;
+    if (options.redirect === 'error') throw new Error('请求禁止重定向');
     if (redirects >= 5) throw new Error('重定向次数过多');
     const next = new URL(response.location, target);
     if (next.origin !== target.origin) {

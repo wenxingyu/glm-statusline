@@ -35,6 +35,7 @@ deepseek-flash[1m] | glm-statusline | ctx ~82% | tok 11.9M ↑104.7k ↓94.5k c9
 
 | 版本 | 主要变化 | 哪些用户建议升级 |
 |---|---|---|
+| **1.1.0** · 2026-12-21 | [自动更新](#自动更新)默认静默安装补丁版，次版本和主版本在状态栏提醒。检查和下载复用代理配置 | 1.0.x 用户需手动升级一次 |
 | **1.0.22** · 2026-12-21 | 修复 Node.js 24 下通过代理查询 HTTPS 接口时偶发的连接中断 | 使用 HTTP 或 HTTPS 代理的用户 |
 | **1.0.21** · 2026-12-21 | 额度或余额正常后台刷新时照常显示，查询失败且沿用旧值时才标记「缓存」 | 使用 GLM、DeepSeek 或 MiniMax 额度与余额分段的用户 |
 | **1.0.20** · 2026-12-08 | 缓存占比保留两位小数，例如 `c99.54%`，只有占满总用量才显示 `c100.00%` | 使用 `tok` 分段的用户 |
@@ -59,7 +60,9 @@ deepseek-flash[1m] | glm-statusline | ctx ~82% | tok 11.9M ↑104.7k ↓94.5k c9
 查看[完整更新日志（含早期版本）](https://github.com/wenxingyu/glm-statusline/blob/main/CHANGELOG.md)
 或 [GitHub Releases](https://github.com/wenxingyu/glm-statusline/releases)。
 
-**升级并应用修复：**
+**从 1.0.x 升级到 1.1.0**
+
+手动运行一次下方命令，再开启新的 Claude Code 会话。之后默认自动安装同一版本系列的补丁，例如从 1.1.0 升到 1.1.1。
 
 ```bash
 npx --yes @wenxingyu/glm-statusline@latest --setup
@@ -104,7 +107,7 @@ glm-statusline --setup
 
 `--setup` 会：
 
-1. 将运行文件保存到 `~/.claude/glm-statusline/`，状态栏运行时不依赖 npx 缓存或网络下载。
+1. 将运行文件保存到 `~/.claude/glm-statusline/`，状态栏从本地启动。
 2. 创建或迁移用户配置 `~/.claude/glm-statusline.json`。迁移需要修改已有配置时，先生成
    `glm-statusline.json.backup-时间戳-唯一标识`。
 3. 更新 `~/.claude/settings.json` 中的 `statusLine`，保留其他设置。
@@ -155,6 +158,24 @@ Claude Code 在 Windows 上有 Git Bash 时使用 Git Bash，没有时使用 Pow
 请确认启动 Claude Code 的终端中 `node --version` 可用；若刚安装或修改 Node.js 的 `PATH`，
 关闭并重新打开终端，再启动 Claude Code。
 
+## 自动更新
+
+从 1.1.0 起，运行 `--setup` 后，状态栏默认每 24 小时在后台检查 npm 官方仓库的 `latest` 版本。首次检查在安装满 24 小时后显示状态栏时触发。多个会话共用检查结果。
+
+版本检查和安装包下载与额度查询共用代理设置。进程环境优先于 Claude Code 的 `settings.json` 中的 `env`，支持 `HTTPS_PROXY`、`HTTP_PROXY`、`ALL_PROXY` 和 `NO_PROXY`。内网需要通过代理访问 `registry.npmjs.org` 时，请确认该域名未被 `NO_PROXY` 排除。
+
+同一主版本和次版本内的补丁自动安装，成功后静默生效。更新程序校验 npm 提供的 SHA-512 摘要，使用系统 `tar` 在独立目录准备运行文件，核对版本并试运行后才切换。检查或安装失败时继续使用原版本，按检查间隔重试。
+
+遇到新的次版本或主版本时，状态栏末尾会显示 `↑ v1.2.0 可更新`。连续 3 次失败会显示「自动更新失败」。提示每天从首次显示起保留 10 分钟，随状态栏重新渲染消失。手动升级可运行 `npx --yes @wenxingyu/glm-statusline@latest --setup`。
+
+如果只想接收提醒，可在 `~/.claude/glm-statusline.json` 中加入以下字段。要完全关闭更新检查，将 `enabled` 设为 `false`。
+
+```json
+{
+  "autoUpdate": { "enabled": true, "channel": "notify" }
+}
+```
+
 ## 配置
 
 编辑 `~/.claude/glm-statusline.json`。配置优先级为：
@@ -166,6 +187,10 @@ Claude Code 在 Windows 上有 Git Bash 时使用 Git Bash，没有时使用 Pow
 | `segments` | `["model","dir","git","ctx","tok","speed","auto"]` | 分段及顺序。`tok` 显示会话用量，`speed` 显示估算生成速度。`auto` 按接口域名选择服务商，也可用 `glm`、`deepseek`、`minimax` 固定服务商 |
 | `deepseek.showCost` | `true` | 直连 DeepSeek 官方 API 时，在 `tok` 段末尾显示会话费用估算 |
 | `lang` | `auto` | 自动选择标签和状态提示语言；`zh` 固定中文（周），`en` 固定英文（wk） |
+| `autoUpdate.enabled` | `true` | 设为 `false` 关闭检查、自动安装和提示 |
+| `autoUpdate.channel` | `patch` | `patch` 静默安装补丁版，`notify` 只提示有新版本 |
+| `autoUpdate.notify` | `true` | 设为 `false` 隐藏更新和失败提示 |
+| `autoUpdate.intervalHours` | `24` | 后台检查间隔，至少 1 小时 |
 | `glm.platform` | `auto` | `cn`（open.bigmodel.cn）/ `en`（api.z.ai）/ `auto`（按 `ANTHROPIC_BASE_URL` 判断） |
 | `glm.showBalance` | `true` | 是否查询并显示按量付费余额 |
 | `glm.showLevel` | `true` | 是否显示套餐等级（LITE/PRO/MAX） |

@@ -1,6 +1,6 @@
 {
   "name": "@wenxingyu/glm-statusline",
-  "version": "1.0.22",
+  "version": "1.1.0",
   "description": "Claude Code status line with automatic GLM, DeepSeek and MiniMax detection, quota, balance and session usage",
   "keywords": [
     "claude-code",
@@ -29,6 +29,7 @@
     "minimax.mjs",
     "proxy.mjs",
     "setup.mjs",
+    "update.mjs",
     "config.mjs",
     "config.json",
     "CHANGELOG.md"
@@ -37,7 +38,7 @@
     "node": ">=18.17"
   },
   "scripts": {
-    "test": "node --test test/glm.test.mjs test/deepseek.test.mjs test/minimax.test.mjs test/tokens.test.mjs test/proxy.test.mjs test/statusline.test.mjs test/setup.test.mjs test/release-notes.test.mjs",
+    "test": "node --test test/glm.test.mjs test/deepseek.test.mjs test/minimax.test.mjs test/tokens.test.mjs test/proxy.test.mjs test/statusline.test.mjs test/setup.test.mjs test/update.test.mjs test/release-notes.test.mjs",
     "test:install": "node scripts/smoke-install.mjs",
     "demo": "node statusline.mjs --demo"
   },

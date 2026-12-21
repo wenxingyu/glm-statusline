@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { migrateCostSegments } from './config.mjs';
 
 const SOURCE_DIR = path.dirname(fileURLToPath(import.meta.url));
-const RUNTIME_FILES = ['statusline.mjs', 'glm.mjs', 'deepseek.mjs', 'deepseek-pricing.mjs', 'minimax.mjs', 'tokens.mjs', 'cache.mjs',
+export const RUNTIME_FILES = ['statusline.mjs', 'update.mjs', 'glm.mjs', 'deepseek.mjs', 'deepseek-pricing.mjs', 'minimax.mjs', 'tokens.mjs', 'cache.mjs',
   'proxy.mjs', 'setup.mjs', 'package.json', 'config.mjs', 'config.json', 'LICENSE'];
 const CONFIG_REVISION = 2;
 
@@ -27,7 +27,7 @@ async function readOptional(file) {
   }
 }
 
-async function atomicWrite(file, contents) {
+export async function atomicWrite(file, contents) {
   const tmp = `${file}.${randomUUID()}.tmp`;
   try {
     await fs.writeFile(tmp, contents, { flag: 'wx', mode: 0o600 });
@@ -111,6 +111,10 @@ export async function setup({ claudeDir = path.join(os.homedir(), '.claude') } =
     if (source !== destination) await fs.copyFile(source, destination);
   }
   const { configBackupPath, costMigrated } = await installConfig(configPath, installDir);
+  const { version } = JSON.parse(await fs.readFile(path.join(SOURCE_DIR, 'package.json'), 'utf8'));
+  await atomicWrite(path.join(installDir, 'update-state.json'), JSON.stringify({
+    version, checkedAt: Date.now(), installation: randomUUID(),
+  }));
 
   let backupPath = null;
   if (settings.statusLine?.type !== 'command' || settings.statusLine?.command !== command) {
