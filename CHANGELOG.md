@@ -13,6 +13,14 @@ Windows PowerShell 可使用 `npx.cmd`。完成后重启 Claude Code 或开启�
 从旧版首次升级至 1.0.9 时，会先备份旧状态栏配置，再整体替换为新默认配置。
 替换 Claude 状态栏命令前仍会备份原设置。
 
+## 1.0.22 - 2026-12-21
+
+- 修复 Node.js 24 下通过代理查询 HTTPS 接口时偶发的 `socket hang up`。现在会在代理隧道内完成 TLS 握手后再发送请求，避免额度和余额查询意外中断。
+
+**升级提示**
+
+运行 `npx --yes @wenxingyu/glm-statusline@1.0.22 --setup` 更新运行文件，再开启新的 Claude Code 会话。使用 HTTP 或 HTTPS 代理的用户可直接升级。
+
 ## 1.0.21 - 2026-12-21
 
 - GLM、DeepSeek 和 MiniMax 在额度或余额到期时继续显示上次成功查询的数值，并在后台刷新。仅当查询失败且继续显示旧值时，状态栏才标记「缓存」。
