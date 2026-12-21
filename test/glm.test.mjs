@@ -112,6 +112,7 @@ test('failed attempts do not reset success age or extend the stale deadline', as
   assert.equal(fallback.five.usedPct, 38);
   assert.equal(fallback.age, 61_000);
   assert.equal(fallback.stale, true);
+  assert.equal(fallback.fallback, true);
   assert.equal(fallback.partialError, 'offline');
   s.tick(30_000);
   const expired = await s.query({ staleSec: 90 });
@@ -149,6 +150,7 @@ test('plan and balance expire independently and recover after an outage', async 
   assert.equal(info.balance, null);
   assert.equal(info.partialError, 'offline');
   assert.equal(info.stale, false);
+  assert.equal(info.fallback, false);
   s.fail(false, false);
   const recovered = await s.query({ force: true });
   assert.equal(recovered.balance, 46.2);

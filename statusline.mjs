@@ -426,7 +426,7 @@ export function renderGlm(info, config, platform) {
     if (info.refreshing) return paint(t.refreshing, C.dim);
     return paint(`${t.fail}: ${info.error || info.partialError || t.noData}`, shade('red'));
   }
-  if (info.stale) chunks.push(paint(t.stale, C.yellow));
+  if (info.fallback) chunks.push(paint(t.stale, C.yellow));
   else if (info.partialError) chunks.push(paint(t.partial, C.yellow));
   return (config._showProvider ? paint('GLM ', C.cyan) : '') + chunks.join(paint(' · ', C.dim));
 }
@@ -438,7 +438,7 @@ export function renderDeepSeek(info, config) {
     : (zh ? 'DeepSeek 查询失败' : 'DeepSeek query failed'), info.refreshing ? C.dim : shade('red'));
   const balances = info.balances.map(({ currency, balance }) => paint(
     `${currency === 'CNY' ? '¥' : '$'}${balance.toFixed(2)}`, balance <= 0 ? shade('red') : C.green));
-  if (info.stale) balances.push(paint(zh ? '缓存' : 'cached', C.yellow));
+  if (info.fallback) balances.push(paint(zh ? '缓存' : 'cached', C.yellow));
   return (config._showProvider ? paint('DeepSeek ', C.cyan) : '') + balances.join(paint(' · ', C.dim));
 }
 
@@ -448,7 +448,7 @@ export function renderMiniMax(info, config) {
   if (!parts.length) return paint(info.refreshing
     ? (zh ? 'MiniMax 刷新中' : 'MiniMax refreshing')
     : (zh ? 'MiniMax 查询失败' : 'MiniMax query failed'), info.refreshing ? C.dim : shade('red'));
-  if (info.stale) parts.push(paint(zh ? '缓存' : 'cached', C.yellow));
+  if (info.fallback) parts.push(paint(zh ? '缓存' : 'cached', C.yellow));
   const configured = config.minimax?.level;
   const label = { go: 'Go', explore: 'Explore', build: 'Build' }[configured && configured !== 'auto' ? configured : info.level];
   const level = config.minimax?.showLevel !== false && label ? paint(`${label} `, C.yellow) : '';

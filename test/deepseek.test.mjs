@@ -80,7 +80,9 @@ test('offline fallback is marked stale, retry is throttled and the deadline neve
   const s = await setup(t);
   await s.query();
   s.tick(61000); s.fail();
-  assert.equal((await s.query()).stale, true);
+  const fallback = await s.query();
+  assert.equal(fallback.stale, true);
+  assert.equal(fallback.fallback, true);
   assert.equal((await s.query()).balances[0].balance, 97.81);
   assert.equal(s.requests.length, 2);
   s.tick(1800000);
@@ -112,6 +114,7 @@ test('live refresh lock returns cached data without another API request', async 
   const info = await s.query();
   assert.equal(info.refreshing, true);
   assert.equal(info.stale, true);
+  assert.equal(info.fallback, false);
   assert.equal(s.requests.length, 1);
 });
 

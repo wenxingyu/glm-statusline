@@ -264,7 +264,7 @@ test('expired cache renders before the proxy responds and concurrent CLI calls s
     // The stalled response cannot finish until both renderers have exited.
     for (const result of await Promise.all([run(), run()])) {
       assert.match(result.stdout, /5h 62%/);
-      assert.match(result.stdout, /cached/);
+      assert.doesNotMatch(result.stdout, /cached|缓存/);
     }
     await Promise.race([workerRequested, delay(8000, null, { ref: false }).then(() => {
       throw new Error('background request did not reach the proxy');
@@ -277,7 +277,9 @@ test('expired cache renders before the proxy responds and concurrent CLI calls s
     await delay(25);
   }
   assert.equal((await readCache()).plan.value.five.usedPct, 20);
-  assert.match((await run()).stdout, /5h 80%/);
+  const refreshed = (await run()).stdout;
+  assert.match(refreshed, /5h 80%/);
+  assert.doesNotMatch(refreshed, /cached|缓存/);
   assert.equal(JSON.parse((await run('--query')).stdout).five.usedPct, 10);
   assert.equal(calls, 3);
 });

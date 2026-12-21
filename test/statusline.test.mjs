@@ -146,7 +146,7 @@ test('weekly-only data and zero balance survive partial failures with visible wa
 
 test('fallback data and an initial refresh are visibly marked', () => {
   const config = normalizeConfig({ lang: 'zh' });
-  assert.equal(strip(renderGlm({ five: { usedPct: 38 }, stale: true }, config, 'cn')), '5h 62% · 缓存');
+  assert.equal(strip(renderGlm({ five: { usedPct: 38 }, fallback: true }, config, 'cn')), '5h 62% · 缓存');
   assert.equal(strip(renderGlm({ refreshing: true }, config, 'cn')), 'GLM 刷新中');
 });
 
@@ -156,7 +156,7 @@ test('weekly labels and status messages use the selected language consistently',
     ['en', 'wk', 'cached', 'partial failure', 'GLM refreshing', 'GLM query failed: no data'],
   ]) {
     const config = normalizeConfig({ lang });
-    assert.equal(strip(renderGlm({ weekly: { usedPct: 12 }, stale: true }, config, 'cn')), `${week} 88% · ${stale}`);
+    assert.equal(strip(renderGlm({ weekly: { usedPct: 12 }, refreshing: true, fallback: true }, config, 'cn')), `${week} 88% · ${stale}`);
     assert.equal(strip(renderGlm({ weekly: { usedPct: 12 }, partialError: 'offline' }, config, 'cn')), `${week} 88% · ${partial}`);
     assert.equal(strip(renderGlm({ refreshing: true }, config, 'cn')), refreshing);
     assert.equal(strip(renderGlm({}, config, 'cn')), fail);
@@ -472,7 +472,8 @@ test('the token segment appends official DeepSeek costs and respects the display
 });
 
 test('DeepSeek balances preserve currencies and visibly mark offline fallback', () => {
-  assert.equal(strip(renderDeepSeek({ balances: [{ currency: 'CNY', balance: 97.81 }], stale: true }, { lang: 'zh' })), '¥97.81 · 缓存');
+  assert.equal(strip(renderDeepSeek({ balances: [{ currency: 'CNY', balance: 97.81 }], fallback: true }, { lang: 'zh' })), '¥97.81 · 缓存');
+  assert.equal(strip(renderDeepSeek({ balances: [{ currency: 'CNY', balance: 97.81 }], stale: true, refreshing: true }, { lang: 'zh' })), '¥97.81');
   assert.equal(strip(renderDeepSeek({ balances: [{ currency: 'USD', balance: 0 }] }, { lang: 'en' })), '$0.00');
   assert.equal(strip(renderDeepSeek({ refreshing: true }, { lang: 'en' })), 'DeepSeek refreshing');
 });

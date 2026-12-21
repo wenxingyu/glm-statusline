@@ -252,8 +252,8 @@ function present(c, now, { needBalance, ttlSec, staleSec, refreshing, updated })
   const plan = usable(c.plan) ? c.plan.value : null;
   const balance = needBalance && usable(c.balance) ? c.balance.value : null;
   const shown = [plan ? c.plan : null, balance !== null ? c.balance : null].filter(Boolean);
-  const stale = shown.some((entry) => !updated.includes(entry) &&
-    (Boolean(entry.error) || ageOf(entry, now) >= ttlSec * 1000));
+  const fallback = shown.some((entry) => Boolean(entry.error));
+  const stale = fallback || shown.some((entry) => !updated.includes(entry) && ageOf(entry, now) >= ttlSec * 1000);
   const ok = Boolean(plan || balance !== null);
   const err = c.plan?.error || (needBalance && c.balance?.error) || null;
   return {
@@ -266,6 +266,7 @@ function present(c, now, { needBalance, ttlSec, staleSec, refreshing, updated })
     partialError: ok ? err : null,
     age: shown.length ? Math.max(...shown.map((entry) => ageOf(entry, now))) : -1,
     stale,
+    fallback,
     refreshing,
   };
 }

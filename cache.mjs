@@ -94,8 +94,10 @@ export async function cachedQuery({ file, field = 'value', valid, fetchValue, er
     const age = c?.updatedAt > 0 && c.updatedAt <= now ? now - c.updatedAt : Infinity;
     const usable = c?.[field] != null && (updated || (!(c.error && staleSec <= 0) &&
       age <= (c.error ? staleSec : Math.max(ttlSec, staleSec)) * 1000));
+    const fallback = Boolean(usable && c.error);
     return { ok: Boolean(usable), value: usable ? c[field] : null,
-      stale: Boolean(usable && !updated && (c.error || age >= ttlSec * 1000)),
+      stale: fallback || (usable && !updated && age >= ttlSec * 1000),
+      fallback,
       age: usable ? age : -1, refreshing, error: usable ? null : c?.error ?? null };
   };
   let release = inheritedLock ? await acquireLock(file, { inherit: true }) : null;
