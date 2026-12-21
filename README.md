@@ -35,6 +35,7 @@ deepseek-flash[1m] | glm-statusline | ctx ~82% | tok 11.9M ↑104.7k ↓94.5k c9
 
 | 版本 | 主要变化 | 哪些用户建议升级 |
 |---|---|---|
+| **1.1.1** · 2026-12-21 | 自动升级成功后显示新版版本号 10 分钟。`--setup` 补齐更新配置并说明生效时机 | 1.1.0 用户默认自动升级，需补齐配置字段时运行 `--setup` |
 | **1.1.0** · 2026-12-21 | [自动更新](#自动更新)默认静默安装补丁版，次版本和主版本在状态栏提醒。检查和下载复用代理配置 | 1.0.x 用户需手动升级一次 |
 | **1.0.22** · 2026-12-21 | 修复 Node.js 24 下通过代理查询 HTTPS 接口时偶发的连接中断 | 使用 HTTP 或 HTTPS 代理的用户 |
 | **1.0.21** · 2026-12-21 | 额度或余额正常后台刷新时照常显示，查询失败且沿用旧值时才标记「缓存」 | 使用 GLM、DeepSeek 或 MiniMax 额度与余额分段的用户 |
@@ -60,15 +61,15 @@ deepseek-flash[1m] | glm-statusline | ctx ~82% | tok 11.9M ↑104.7k ↓94.5k c9
 查看[完整更新日志（含早期版本）](https://github.com/wenxingyu/glm-statusline/blob/main/CHANGELOG.md)
 或 [GitHub Releases](https://github.com/wenxingyu/glm-statusline/releases)。
 
-**从 1.0.x 升级到 1.1.0**
+**升级到 1.1.1**
 
-手动运行一次下方命令，再开启新的 Claude Code 会话。之后默认自动安装同一版本系列的补丁，例如从 1.1.0 升到 1.1.1。
+1.1.0 用户默认会在下次后台检查时自动升级。1.0.x 用户或希望立即升级的用户可运行下方命令，当前会话下次刷新状态栏时生效。
 
 ```bash
 npx --yes @wenxingyu/glm-statusline@latest --setup
 ```
 
-Windows PowerShell 可将 `npx` 换成 `npx.cmd`。随后重启 Claude Code 或开启新会话。
+Windows PowerShell 可将 `npx` 换成 `npx.cmd`。
 用 `--setup` 升级到 1.0.15 时，如果配置里有旧版 `cost` 分段，会先备份用户配置，再自动迁移。
 从早于 1.0.9 的版本首次升级时，`--setup` 会先备份旧状态栏配置，再整体替换为新默认配置，自动启用 `tok`、`speed`、`auto`。
 每次迁移各执行一次，重复安装保留用户修改。仅升级全局 npm 包不会更新已部署的运行文件。
@@ -132,7 +133,7 @@ cd glm-statusline
 node statusline.mjs --setup
 ```
 
-重启 Claude Code（或开新会话）即可生效。默认根据 `ANTHROPIC_BASE_URL` 自动识别
+当前会话下次刷新状态栏时生效。默认根据 `ANTHROPIC_BASE_URL` 自动识别
 GLM、DeepSeek 或 MiniMax，复用对应的 Claude Code API Key，也支持各家的专用 Key。
 
 ### Windows 状态栏不显示
@@ -160,11 +161,15 @@ Claude Code 在 Windows 上有 Git Bash 时使用 Git Bash，没有时使用 Pow
 
 ## 自动更新
 
+运行 `--setup` 升级时会一次性补齐用户配置中缺少的 `autoUpdate` 字段，保留已有设置并在修改前备份。
+
 从 1.1.0 起，运行 `--setup` 后，状态栏默认每 24 小时在后台检查 npm 官方仓库的 `latest` 版本。首次检查在安装满 24 小时后显示状态栏时触发。多个会话共用检查结果。
 
 版本检查和安装包下载与额度查询共用代理设置。进程环境优先于 Claude Code 的 `settings.json` 中的 `env`，支持 `HTTPS_PROXY`、`HTTP_PROXY`、`ALL_PROXY` 和 `NO_PROXY`。内网需要通过代理访问 `registry.npmjs.org` 时，请确认该域名未被 `NO_PROXY` 排除。
 
-同一主版本和次版本内的补丁自动安装，成功后静默生效。更新程序校验 npm 提供的 SHA-512 摘要，使用系统 `tar` 在独立目录准备运行文件，核对版本并试运行后才切换。检查或安装失败时继续使用原版本，按检查间隔重试。
+同一主版本和次版本内的补丁自动安装。新版本生效后，状态栏末尾以绿色显示 `✓ 已更新至 v1.1.1`，从首次显示起保留 10 分钟，每次升级只提示一次。设为 `autoUpdate.notify: false` 可关闭提示并继续自动安装。
+
+更新程序校验 npm 提供的 SHA-512 摘要，使用系统 `tar` 在独立目录准备运行文件，核对版本并试运行后才切换。检查或安装失败时继续使用原版本，按检查间隔重试。
 
 遇到新的次版本或主版本时，状态栏末尾会显示 `↑ v1.2.0 可更新`。连续 3 次失败会显示「自动更新失败」。提示每天从首次显示起保留 10 分钟，随状态栏重新渲染消失。手动升级可运行 `npx --yes @wenxingyu/glm-statusline@latest --setup`。
 
@@ -188,7 +193,7 @@ Claude Code 在 Windows 上有 Git Bash 时使用 Git Bash，没有时使用 Pow
 | `deepseek.showCost` | `true` | 直连 DeepSeek 官方 API 时，在 `tok` 段末尾显示会话费用估算 |
 | `lang` | `auto` | 自动选择标签和状态提示语言；`zh` 固定中文（周），`en` 固定英文（wk） |
 | `autoUpdate.enabled` | `true` | 设为 `false` 关闭检查、自动安装和提示 |
-| `autoUpdate.channel` | `patch` | `patch` 静默安装补丁版，`notify` 只提示有新版本 |
+| `autoUpdate.channel` | `patch` | `patch` 自动安装补丁版，`notify` 只提示有新版本 |
 | `autoUpdate.notify` | `true` | 设为 `false` 隐藏更新和失败提示 |
 | `autoUpdate.intervalHours` | `24` | 后台检查间隔，至少 1 小时 |
 | `glm.platform` | `auto` | `cn`（open.bigmodel.cn）/ `en`（api.z.ai）/ `auto`（按 `ANTHROPIC_BASE_URL` 判断） |

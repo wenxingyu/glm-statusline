@@ -105,6 +105,7 @@ export async function checkUpdate(dir, config, { inherit = false, proxyEnv = pro
         const bytes = Buffer.from(await (await download(url, proxyEnv)).arrayBuffer());
         next.active = await stagePatch(dir, pkg, bytes);
         next.version = pkg.version;
+        next.notifySuccess = config.notify;
         delete next.available;
       } else {
         next.available = plan === 'none' ? null : pkg.version;
@@ -152,13 +153,16 @@ export async function updateNotice(dir, state, config, lang, now = Date.now()) {
   if (due(state, config)) await scheduleCheck(dir);
   if (!config.notify) return '';
   const available = stable.test(state.available) && updatePlan(state.version, state.available) !== 'none';
-  if (!available && !(state.failures >= 3)) return '';
-  const file = path.join(dir, 'update-notice.json');
+  const updated = !available && !(state.failures >= 3);
+  if (updated && (!state.active || state.notifySuccess === false)) return '';
+  const file = path.join(dir, updated ? 'update-success.json' : 'update-notice.json');
   const day = new Date(now).toDateString();
-  const id = [state.installation, day, available ? state.available : 'failed'].join('/');
+  const id = updated ? [state.installation, state.active, state.version].join('/')
+    : [state.installation, day, available ? state.available : 'failed'].join('/');
   const notice = await fs.readFile(file, 'utf8').then(JSON.parse).catch(() => null);
   if (notice?.id !== id) await atomicWrite(file, JSON.stringify({ id, start: now }));
   else if (now - notice.start >= 600000) return '';
+  if (updated) return (lang === 'zh' ? '✓ 已更新至 v' : '✓ Updated to v') + state.version;
   if (!available) return lang === 'zh' ? '自动更新失败' : 'Auto-update failed';
   return '↑ v' + state.available + (lang === 'zh' ? ' 可更新' : ' available');
 }

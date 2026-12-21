@@ -8,7 +8,7 @@ import { migrateCostSegments } from './config.mjs';
 const SOURCE_DIR = path.dirname(fileURLToPath(import.meta.url));
 export const RUNTIME_FILES = ['statusline.mjs', 'update.mjs', 'glm.mjs', 'deepseek.mjs', 'deepseek-pricing.mjs', 'minimax.mjs', 'tokens.mjs', 'cache.mjs',
   'proxy.mjs', 'setup.mjs', 'package.json', 'config.mjs', 'config.json', 'LICENSE'];
-const CONFIG_REVISION = 2;
+const CONFIG_REVISION = 3;
 
 function shellQuote(value) {
   if (process.platform === 'win32') {
@@ -37,14 +37,19 @@ export async function atomicWrite(file, contents) {
   }
 }
 
-function migrateLegacyCostConfig(original) {
+function migrateConfig(original, revision, defaults) {
   let config;
-  try { config = JSON.parse(original.toString('utf8').replace(/^\uFEFF/, '')); } catch { return null; }
-  const current = config?.segments;
-  const migrated = migrateCostSegments(current);
-  if (migrated === current) return null;
-  config.segments = migrated;
-  return `${JSON.stringify(config, null, 2)}\n`;
+  try { config = JSON.parse(original.toString('utf8').replace(/^\uFEFF/, '')); } catch { return {}; }
+  if (!config || typeof config !== 'object' || Array.isArray(config)) return {};
+  const segments = revision === 1 ? migrateCostSegments(config.segments) : config.segments;
+  const costMigrated = segments !== config.segments;
+  if (costMigrated) config.segments = segments;
+  const update = typeof config.autoUpdate === 'boolean' ? { enabled: config.autoUpdate } : config.autoUpdate;
+  const updateAdded = typeof config.autoUpdate === 'boolean' ||
+    Object.keys(defaults).some(key => !Object.hasOwn(update ?? {}, key));
+  if (!costMigrated && !updateAdded) return {};
+  if (updateAdded) config.autoUpdate = { ...defaults, ...update };
+  return { next: JSON.stringify(config, null, 2) + '\n', costMigrated, updateAdded };
 }
 
 async function installConfig(configPath, installDir) {
@@ -61,11 +66,12 @@ async function installConfig(configPath, installDir) {
     }
   }
   const original = await readOptional(configPath);
-  const migrated = original !== null && state.configRevision === 1 ? migrateLegacyCostConfig(original) : null;
-  const next = original === null || state.configRevision === 0
-    ? await fs.readFile(path.join(SOURCE_DIR, 'config.json')) : migrated;
+  const defaults = await fs.readFile(path.join(SOURCE_DIR, 'config.json'));
+  const migration = original && state.configRevision > 0 && state.configRevision < CONFIG_REVISION
+    ? migrateConfig(original, state.configRevision, JSON.parse(defaults).autoUpdate) : {};
+  const next = original === null || state.configRevision === 0 ? defaults : migration.next;
   let configBackupPath = null;
-  if (next !== null) {
+  if (next) {
     if (original !== null) {
       configBackupPath = `${configPath}.backup-${Date.now()}-${randomUUID()}`;
       // 原始字节备份成功后才替换；即使旧 JSON 损坏也能完整恢复。
@@ -76,7 +82,7 @@ async function installConfig(configPath, installDir) {
   if (state.configRevision < CONFIG_REVISION) {
     await atomicWrite(statePath, `${JSON.stringify({ ...state, configRevision: CONFIG_REVISION })}\n`);
   }
-  return { configBackupPath, costMigrated: migrated !== null };
+  return { configBackupPath, costMigrated: !!migration.costMigrated, updateAdded: !!migration.updateAdded };
 }
 
 export async function setup({ claudeDir = path.join(os.homedir(), '.claude') } = {}) {
@@ -110,7 +116,7 @@ export async function setup({ claudeDir = path.join(os.homedir(), '.claude') } =
     const destination = path.join(installDir, file);
     if (source !== destination) await fs.copyFile(source, destination);
   }
-  const { configBackupPath, costMigrated } = await installConfig(configPath, installDir);
+  const configResult = await installConfig(configPath, installDir);
   const { version } = JSON.parse(await fs.readFile(path.join(SOURCE_DIR, 'package.json'), 'utf8'));
   await atomicWrite(path.join(installDir, 'update-state.json'), JSON.stringify({
     version, checkedAt: Date.now(), installation: randomUUID(),
@@ -125,5 +131,5 @@ export async function setup({ claudeDir = path.join(os.homedir(), '.claude') } =
     settings.statusLine = { type: 'command', command };
     await atomicWrite(settingsPath, `${JSON.stringify(settings, null, 2)}\n`);
   }
-  return { settingsPath, configPath, backupPath, configBackupPath, costMigrated, installDir };
+  return { settingsPath, configPath, backupPath, ...configResult, installDir };
 }

@@ -9,9 +9,19 @@
 npx --yes @wenxingyu/glm-statusline@latest --setup
 ```
 
-Windows PowerShell 可使用 `npx.cmd`。完成后重启 Claude Code 或开启新会话。
+Windows PowerShell 可使用 `npx.cmd`。升级后，当前会话下次刷新状态栏时生效。
 从旧版首次升级至 1.0.9 时，会先备份旧状态栏配置，再整体替换为新默认配置。
 替换 Claude 状态栏命令前仍会备份原设置。
+
+## 1.1.1 - 2026-12-21
+
+- 自动安装补丁成功后，状态栏末尾会以绿色显示实际版本号，例如 `✓ 已更新至 v1.1.1`。每次升级从首次显示起保留 10 分钟，支持中英文。将 `autoUpdate.notify` 设为 `false` 可关闭提示，自动安装仍会继续。
+- 使用 `--setup` 升级时，会先备份用户配置，再一次性补齐 `glm-statusline.json` 中缺少的 `autoUpdate` 字段，保留已有设置。
+- 安装完成提示已更新，说明当前会话下次刷新状态栏时即可使用新版。
+
+**升级提示**
+
+使用默认配置的 1.1.0 用户可等待后台自动升级。1.0.x 用户、希望立即升级或补齐配置字段的用户可运行 `npx --yes @wenxingyu/glm-statusline@1.1.1 --setup`。
 
 ## 1.1.0 - 2026-12-21
 

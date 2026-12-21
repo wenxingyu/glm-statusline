@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { setup } from '../setup.mjs';
 
 const { version } = JSON.parse(await fs.readFile(new URL('../package.json', import.meta.url), 'utf8'));
+const autoUpdate = { enabled: true, intervalHours: 24, channel: 'patch', notify: true };
 
 async function temp(t) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'glm-setup-test-'));
@@ -78,14 +79,15 @@ test('upgrade removes the standalone cost segment, backs up the original bytes a
     encoding: 'utf8', env: { ...process.env, HOME: home, USERPROFILE: home }, timeout: 10000,
   });
   assert.match(output, /DeepSeek 费用已合并到 tok 分段/);
+  assert.match(output, /当前会话下次刷新状态栏时生效/);
   const backups = (await fs.readdir(claudeDir)).filter((name) => name.startsWith('glm-statusline.json.backup-'));
   assert.equal(backups.length, 1);
   assert.match(output, /glm-statusline\.json\.backup-/);
   assert.deepEqual(await fs.readFile(path.join(claudeDir, backups[0])), original);
   assert.deepEqual(JSON.parse(await fs.readFile(configPath, 'utf8')), {
-    segments: ['model', 'tok', 'speed', 'auto'], lang: 'en', timeoutMs: 1234, deepseek: { showCost: false },
+    segments: ['model', 'tok', 'speed', 'auto'], lang: 'en', timeoutMs: 1234, deepseek: { showCost: false }, autoUpdate,
   });
-  assert.equal(JSON.parse(await fs.readFile(statePath, 'utf8')).configRevision, 2);
+  assert.equal(JSON.parse(await fs.readFile(statePath, 'utf8')).configRevision, 3);
 
   const edited = '{"segments":["model","speed"],"lang":"zh"}\n';
   await fs.writeFile(configPath, edited);
@@ -93,11 +95,28 @@ test('upgrade removes the standalone cost segment, backs up the original bytes a
   assert.equal(await fs.readFile(configPath, 'utf8'), edited);
 });
 
+test('upgrading existing installations fills update settings once and preserves overrides', async (t) => {
+  const claudeDir = await temp(t);
+  const { installDir, configPath } = await setup({ claudeDir });
+  for (const value of [undefined, false, { notify: false, intervalHours: 12, channel: 'notify' }]) {
+    const original = JSON.stringify({ lang: 'zh', autoUpdate: value });
+    await fs.writeFile(configPath, original);
+    await fs.writeFile(path.join(installDir, 'setup-state.json'), '{"configRevision":2}');
+    const result = await setup({ claudeDir });
+    assert.equal(await fs.readFile(result.configBackupPath, 'utf8'), original);
+    const overrides = value === false ? { enabled: false } : value;
+    assert.deepEqual(JSON.parse(await fs.readFile(configPath, 'utf8')),
+      { lang: 'zh', autoUpdate: { ...autoUpdate, ...overrides } });
+    assert.equal((await setup({ claudeDir })).configBackupPath, null);
+  }
+});
+
 test('cost migration uses the original position without tok and leaves other configs alone', async (t) => {
   const claudeDir = await temp(t);
   const initial = await setup({ claudeDir });
   const statePath = path.join(initial.installDir, 'setup-state.json');
-  for (const original of ['{"segments":["tok","model"]}\n', '{"lang":"zh"}\n']) {
+  for (const config of [{ segments: ['tok', 'model'] }, { lang: 'zh' }]) {
+    const original = JSON.stringify({ ...config, autoUpdate });
     await fs.writeFile(initial.configPath, original);
     await fs.writeFile(statePath, '{"configRevision":1}\n');
     assert.equal((await setup({ claudeDir })).configBackupPath, null);

@@ -89,9 +89,22 @@ test('concurrent checks activate a verified patch once and manual setup resets i
   const version = () => execFileSync(process.execPath, [path.join(installDir, 'statusline.mjs'), '--version'],
     { encoding: 'utf8' }).trim();
   assert.equal(version(), pkg.version);
+  const saved = await readState(installDir);
+  const render = () => execFileSync(process.execPath, [path.join(installDir, 'statusline.mjs')],
+    { input: '{"model":{"display_name":"Test"}}', encoding: 'utf8',
+      env: { ...process.env, GLM_STATUSLINE_CONFIG: configPath, LC_ALL: 'zh_CN.UTF-8' } });
+  assert.ok(render().includes('✓ 已更新至 v' + pkg.version));
+  const { start } = JSON.parse(await fs.readFile(path.join(installDir, 'update-success.json'), 'utf8'));
+  const show = (elapsed, config = defaults) => updateNotice(installDir, saved, config, 'en', start + elapsed);
+  assert.equal(await show(1000, { ...defaults, notify: false }), '');
+  assert.equal(await show(599999), '✓ Updated to v' + pkg.version);
+  assert.equal(await show(600000), '');
+  assert.equal(await show(86400000), '');
+  assert.equal(await updateNotice(installDir, { ...saved, notifySuccess: false }, defaults, 'zh', start), '');
   assert.equal(await fs.readFile(configPath, 'utf8'), config);
   await setup({ claudeDir });
   assert.equal(version(), state.version);
+  assert.doesNotMatch(render(), /已更新至/);
 });
 
 test('installed status line checks in the background and shows manual notices on the next render', async (t) => {

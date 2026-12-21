@@ -675,11 +675,12 @@ export async function main(installDir = SCRIPT_DIR, state) {
     }
     if (result.configBackupPath) {
       console.log(`原状态栏配置备份：${result.configBackupPath}`);
-      console.log(result.costMigrated ? 'DeepSeek 费用已合并到 tok 分段。'
-        : '状态栏配置已替换为默认配置，启用 tok、speed 和 auto。');
+      if (result.costMigrated) console.log('DeepSeek 费用已合并到 tok 分段。');
+      if (result.updateAdded) console.log('已补齐 autoUpdate 配置，保留已有设置。');
+      if (!result.costMigrated && !result.updateAdded) console.log('状态栏配置已替换为默认配置，启用 tok、speed 和 auto。');
     }
     if (result.backupPath) console.log(`原设置备份：${result.backupPath}`);
-    console.log('重启 Claude Code 或开启新会话即可生效。');
+    console.log('当前会话下次刷新状态栏时生效。');
     return;
   }
   if (process.argv.includes('--demo')) {
@@ -717,7 +718,7 @@ export async function main(installDir = SCRIPT_DIR, state) {
   if (state && line) {
     const { updateNotice } = await import('./update.mjs');
     const notice = await updateNotice(installDir, state, config.autoUpdate, resolveLanguage(config.lang)).catch(() => '');
-    if (notice) line += paint(' | ', C.dim) + paint(notice, C.yellow);
+    if (notice) line += paint(' | ', C.dim) + paint(notice, notice.startsWith('✓') ? C.green : C.yellow);
   }
   if (line) console.log(line);
 }
@@ -746,8 +747,9 @@ async function start() {
     }
     return;
   }
-  const run = await activeRuntime(SCRIPT_DIR, state) ?? main;
-  return run(SCRIPT_DIR, state);
+  const run = await activeRuntime(SCRIPT_DIR, state);
+  if (run) return run(SCRIPT_DIR, state);
+  return main(SCRIPT_DIR, state?.active ? { ...state, notifySuccess: false } : state);
 }
 
 if (await isEntryPoint(process.argv[1])) start().catch((e) => {
