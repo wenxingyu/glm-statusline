@@ -189,6 +189,24 @@ for (const stage of ['CONNECT', 'TLS', 'response']) {
   });
 }
 
+test('HTTPS requests use a tunnel only after its TLS handshake completes', async (t) => {
+  const f = await fixture(t);
+  const request = https.request;
+  t.mock.method(https, 'request', (url, options, callback) => {
+    const agent = options.agent;
+    const createConnection = agent.createConnection;
+    t.mock.method(agent, 'createConnection', function (...args) {
+      const socket = createConnection.apply(this, args);
+      assert.equal(socket.authorized, true);
+      return socket;
+    });
+    return request(url, options, callback);
+  });
+  const response = await fetchWithProxy('https://open.bigmodel.cn/api',
+    { headers: {}, signal: AbortSignal.timeout(2000) }, { HTTPS_PROXY: f.proxyUrl });
+  assert.equal(response.ok, true);
+});
+
 test('TLS hostname validation remains enabled inside the proxy tunnel', async (t) => {
   const f = await fixture(t);
   await assert.rejects(fetchWithProxy('https://wrong-host.invalid/',

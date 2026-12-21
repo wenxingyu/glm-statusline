@@ -51,6 +51,8 @@ export function proxyForUrl(input, env = process.env) {
 
 function requestWithProxy(target, proxy, { headers, signal }) {
   return new Promise((resolve, reject) => {
+    const secure = target.protocol === 'https:';
+    const origin = secure ? https : http;
     let connectRequest, request, socket, agent;
     let settled = false;
     const finish = (error, result) => {
@@ -67,19 +69,11 @@ function requestWithProxy(target, proxy, { headers, signal }) {
     const abort = () => finish(signal.reason);
     if (signal?.aborted) return abort();
     signal?.addEventListener('abort', abort, { once: true });
-    const send = (tunnel) => {
+    const send = () => {
       try {
-        const secure = target.protocol === 'https:';
-        const origin = secure ? https : http;
-        if (tunnel) {
+        if (socket) {
           agent = new origin.Agent({ keepAlive: false });
-          agent.createConnection = () => {
-            if (secure) {
-              const host = hostname(target);
-              socket = tls.connect({ socket: tunnel, host, servername: isIP(host) ? undefined : host });
-            }
-            return socket;
-          };
+          agent.createConnection = () => socket;
         }
         request = origin.request(target, { headers, agent: agent || false }, (response) => {
           const chunks = [];
@@ -122,7 +116,11 @@ function requestWithProxy(target, proxy, { headers, signal }) {
         if (res.statusCode !== 200) return finish(new Error(`代理连接失败 (HTTP ${res.statusCode})`));
         try {
           if (head.length) tunnel.unshift(head);
-          send(tunnel);
+          if (!secure) return send();
+          // 等握手完成再交给 HTTP Agent，避免 Node 将握手数据判为意外输入。
+          const host = hostname(target);
+          socket = tls.connect({ socket: tunnel, host, servername: isIP(host) ? undefined : host }, send);
+          socket.once('error', finish);
         } catch (error) { finish(error); }
       });
       connectRequest.end();
