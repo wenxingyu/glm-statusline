@@ -5,7 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { setup, RUNTIME_FILES } from '../setup.mjs';
+import { setup, migratePatchConfig, RUNTIME_FILES } from '../setup.mjs';
 import { normalizeConfig } from '../statusline.mjs';
 import { checkUpdate as check, readState, updateNotice, updatePlan } from '../update.mjs';
 
@@ -71,10 +71,57 @@ test('failed checks retain runtime and warn only after three attempts', async (t
   assert.equal(fetch.mock.callCount(), 7);
 });
 
+test('patch migration backs up once across sessions and leaves existing preferences intact', async (t) => {
+  const { installDir, configPath, claudeDir } = await fixture(t);
+  const statePath = path.join(installDir, 'setup-state.json');
+  const backups = async () => (await fs.readdir(claudeDir)).filter(file => file.startsWith('glm-statusline.json.backup-'));
+  const migrate = () => Promise.all(Array.from({ length: 4 }, () => migratePatchConfig(installDir)));
+  const custom = '{"contextDisplay":"used","lang":"en"}\r\n';
+  await fs.writeFile(statePath, '{"configRevision":3}');
+  await fs.writeFile(configPath, custom);
+  await migrate();
+  assert.equal(await fs.readFile(configPath, 'utf8'), custom);
+  assert.equal((await backups()).length, 0);
+  await fs.writeFile(statePath, '{"configRevision":3}');
+  await fs.writeFile(configPath, '{broken');
+  await migratePatchConfig(installDir);
+  assert.equal(await fs.readFile(configPath, 'utf8'), '{broken');
+  const original = '{"autoUpdate":{"notify":false}}';
+  await fs.writeFile(configPath, original);
+  await migrate();
+  assert.deepEqual(JSON.parse(await fs.readFile(configPath, 'utf8')),
+    { autoUpdate: { notify: false }, contextDisplay: 'remaining' });
+  await fs.writeFile(configPath, original);
+  await migratePatchConfig(installDir);
+  assert.equal(await fs.readFile(configPath, 'utf8'), original);
+  const files = await backups();
+  assert.equal(files.length, 1);
+  assert.equal(await fs.readFile(path.join(claudeDir, files[0]), 'utf8'), original);
+});
+
+test('patch migration leaves user edits made during backup intact and retries safely', async (t) => {
+  const { installDir, configPath } = await fixture(t);
+  const statePath = path.join(installDir, 'setup-state.json');
+  await fs.writeFile(statePath, '{"configRevision":3}');
+  await fs.writeFile(configPath, '{}');
+  const edited = '{"contextDisplay":"used"}';
+  const write = fs.writeFile.bind(fs);
+  t.mock.method(fs, 'writeFile', async (file, ...args) => {
+    await write(file, ...args);
+    if (String(file).startsWith(configPath + '.backup-')) await write(configPath, edited);
+  });
+  await assert.rejects(migratePatchConfig(installDir), /配置已修改/);
+  assert.equal(JSON.parse(await fs.readFile(statePath, 'utf8')).configRevision, 3);
+  await migratePatchConfig(installDir);
+  assert.equal(await fs.readFile(configPath, 'utf8'), edited);
+  assert.equal(JSON.parse(await fs.readFile(statePath, 'utf8')).configRevision, 4);
+});
+
 test('concurrent checks activate a verified patch once and manual setup resets it', async (t) => {
   const { root, installDir, configPath, claudeDir, state, pkg } = await fixture(t);
   const config = JSON.stringify({ segments: ['model'] });
   await fs.writeFile(configPath, config);
+  await fs.writeFile(path.join(installDir, 'setup-state.json'), '{"configRevision":3}');
   const source = path.join(root, 'package');
   await fs.mkdir(source);
   for (const file of RUNTIME_FILES) await fs.copyFile(path.join(installDir, file), path.join(source, file));
@@ -89,6 +136,7 @@ test('concurrent checks activate a verified patch once and manual setup resets i
   const version = () => execFileSync(process.execPath, [path.join(installDir, 'statusline.mjs'), '--version'],
     { encoding: 'utf8' }).trim();
   assert.equal(version(), pkg.version);
+  assert.equal(await fs.readFile(configPath, 'utf8'), config);
   const saved = await readState(installDir);
   const render = () => execFileSync(process.execPath, [path.join(installDir, 'statusline.mjs')],
     { input: '{"model":{"display_name":"Test"}}', encoding: 'utf8',
@@ -101,7 +149,8 @@ test('concurrent checks activate a verified patch once and manual setup resets i
   assert.equal(await show(600000), '');
   assert.equal(await show(86400000), '');
   assert.equal(await updateNotice(installDir, { ...saved, notifySuccess: false }, defaults, 'zh', start), '');
-  assert.equal(await fs.readFile(configPath, 'utf8'), config);
+  assert.deepEqual(JSON.parse(await fs.readFile(configPath, 'utf8')),
+    { segments: ['model'], contextDisplay: 'remaining' });
   await setup({ claudeDir });
   assert.equal(version(), state.version);
   assert.doesNotMatch(render(), /已更新至/);

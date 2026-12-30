@@ -9,7 +9,7 @@ import { normalizeConfig, resolveLanguage, gitBranch, renderGlm, render, shade,
 test('invalid config fields fall back individually and segment order is preserved', () => {
   const defaults = normalizeConfig(null);
   const config = normalizeConfig({ segments: null, lang: 'invalid', glm: { platform: 'bad', showBalance: 'false' },
-    timeoutMs: -1, staleSeconds: 'bad', cacheTtlSeconds: Infinity, contextLimit: -1 });
+    timeoutMs: -1, staleSeconds: 'bad', cacheTtlSeconds: Infinity, contextLimit: -1, contextDisplay: 'bad' });
   assert.deepEqual(config, defaults);
   assert.deepEqual(normalizeConfig({ segments: ['glm', 'unknown', 'model', 'glm'] }).segments, ['glm', 'model']);
   assert.deepEqual(normalizeConfig({ segments: [] }).segments, []);
@@ -19,6 +19,7 @@ test('invalid config fields fall back individually and segment order is preserve
   assert.equal(normalizeConfig({ cacheTtlSeconds: 0 }).cacheTtlSeconds, 0);
   assert.equal(normalizeConfig({ timeoutMs: 1.9 }).timeoutMs, 1);
   assert.equal(defaults.lang, 'auto');
+  assert.equal(defaults.contextDisplay, 'remaining');
   for (const lang of ['auto', 'zh', 'en']) assert.equal(normalizeConfig({ lang }).lang, lang);
 });
 
@@ -182,7 +183,28 @@ test('live context percentages take priority over transcript history and support
   assert.equal(await renderCtx({ context_window: window, transcript_path: file }), 'ctx 87%');
   assert.equal(await renderCtx({ context_window: { ...window, used_percentage: 0,
     current_usage: { input_tokens: 0 } }, transcript_path: file }), 'ctx 100%');
+  assert.equal(await renderCtx({ context_window: { remaining_percentage: 31 } }), 'ctx 31%');
   assert.equal(await renderCtx({ context_window: { remaining_percentage: 72.4 } }), 'ctx 72%');
+});
+
+test('contextDisplay switches the percentage while colors always reflect usage', async () => {
+  for (const [reported, used, remaining, color] of [
+    [0, 0, 100, '\x1b[32m'], [60, 60, 40, '\x1b[33m'], [85, 85, 15, shade('red')], [120, 100, 0, shade('red')],
+  ]) {
+    const input = { context_window: { used_percentage: reported } };
+    for (const [contextDisplay, expected] of Object.entries({ used, remaining })) {
+      const config = normalizeConfig({ segments: ['ctx'], contextDisplay });
+      assert.equal(await render(input, config), `${color}ctx ${expected}%\x1b[0m`);
+    }
+  }
+});
+
+test('used mode preserves historical estimates and unknown context', async (t) => {
+  const config = { contextDisplay: 'used' };
+  const file = await transcript(t, assistant({ input_tokens: 26000 }));
+  assert.equal(await renderCtx({ transcript_path: file }, config), 'ctx ~13%');
+  assert.equal(await renderCtx({ context_window: { remaining_percentage: 31 } }, config), 'ctx 69%');
+  assert.equal(await renderCtx({}, config), 'ctx --');
 });
 
 test('live input and cache tokens use the reported window size and exclude output', async () => {

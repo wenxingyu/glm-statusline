@@ -4,11 +4,12 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { migrateCostSegments } from './config.mjs';
+import { acquireLock, recoverLock } from './cache.mjs';
 
 const SOURCE_DIR = path.dirname(fileURLToPath(import.meta.url));
 export const RUNTIME_FILES = ['statusline.mjs', 'update.mjs', 'glm.mjs', 'deepseek.mjs', 'deepseek-pricing.mjs', 'minimax.mjs', 'tokens.mjs', 'cache.mjs',
   'proxy.mjs', 'setup.mjs', 'package.json', 'config.mjs', 'config.json', 'LICENSE'];
-const CONFIG_REVISION = 3;
+const CONFIG_REVISION = 4;
 
 function shellQuote(value) {
   if (process.platform === 'win32') {
@@ -37,24 +38,27 @@ export async function atomicWrite(file, contents) {
   }
 }
 
-function migrateConfig(original, revision, defaults) {
+function parseConfig(original) {
   let config;
-  try { config = JSON.parse(original.toString('utf8').replace(/^\uFEFF/, '')); } catch { return {}; }
-  if (!config || typeof config !== 'object' || Array.isArray(config)) return {};
+  try { config = JSON.parse(original.toString('utf8').replace(/^\uFEFF/, '')); } catch { return null; }
+  return config && typeof config === 'object' && !Array.isArray(config) ? config : null;
+}
+
+function migrateConfig(config, revision, defaults) {
   const segments = revision === 1 ? migrateCostSegments(config.segments) : config.segments;
   const costMigrated = segments !== config.segments;
   if (costMigrated) config.segments = segments;
   const update = typeof config.autoUpdate === 'boolean' ? { enabled: config.autoUpdate } : config.autoUpdate;
-  const updateAdded = typeof config.autoUpdate === 'boolean' ||
-    Object.keys(defaults).some(key => !Object.hasOwn(update ?? {}, key));
-  if (!costMigrated && !updateAdded) return {};
-  if (updateAdded) config.autoUpdate = { ...defaults, ...update };
-  return { next: JSON.stringify(config, null, 2) + '\n', costMigrated, updateAdded };
+  const updateAdded = revision < 3 && (typeof config.autoUpdate === 'boolean' ||
+    Object.keys(defaults.autoUpdate).some(key => !Object.hasOwn(update ?? {}, key)));
+  const contextAdded = !Object.hasOwn(config, 'contextDisplay');
+  if (!costMigrated && !updateAdded && !contextAdded) return {};
+  if (updateAdded) config.autoUpdate = { ...defaults.autoUpdate, ...update };
+  if (contextAdded) config.contextDisplay = defaults.contextDisplay;
+  return { next: JSON.stringify(config, null, 2) + '\n', costMigrated, updateAdded, contextAdded };
 }
 
-async function installConfig(configPath, installDir) {
-  // 按版本记录迁移，用户之后编辑或恢复配置时不重复执行。
-  const statePath = path.join(installDir, 'setup-state.json');
+async function readSetupState(statePath) {
   const stateBytes = await readOptional(statePath);
   let state = { configRevision: 0 };
   if (stateBytes !== null) {
@@ -65,24 +69,56 @@ async function installConfig(configPath, installDir) {
       throw new Error(`安装状态无效，请先修复：${statePath}`);
     }
   }
+  return state;
+}
+
+async function installConfig(configPath, installDir, { patch = false } = {}) {
+  const statePath = path.join(installDir, 'setup-state.json');
+  const state = await readSetupState(statePath);
+  if (patch && (!state.configRevision || state.configRevision >= CONFIG_REVISION)) return;
   const original = await readOptional(configPath);
+  if (patch && original === null) return;
+  const config = original && parseConfig(original);
+  // 已有新字段的配置即使没有安装记录，也不按旧版配置重置。
+  const legacy = !state.configRevision && !Object.hasOwn(config ?? {}, 'contextDisplay');
   const defaults = await fs.readFile(path.join(SOURCE_DIR, 'config.json'));
-  const migration = original && state.configRevision > 0 && state.configRevision < CONFIG_REVISION
-    ? migrateConfig(original, state.configRevision, JSON.parse(defaults).autoUpdate) : {};
-  const next = original === null || state.configRevision === 0 ? defaults : migration.next;
+  const migration = config && state.configRevision > 0 && state.configRevision < CONFIG_REVISION
+    ? migrateConfig(config, state.configRevision, JSON.parse(defaults)) : {};
+  const next = original === null || legacy ? defaults : migration.next;
   let configBackupPath = null;
   if (next) {
     if (original !== null) {
       configBackupPath = `${configPath}.backup-${Date.now()}-${randomUUID()}`;
       // 原始字节备份成功后才替换；即使旧 JSON 损坏也能完整恢复。
       await fs.writeFile(configBackupPath, original, { flag: 'wx', mode: 0o600 });
+      if (!original.equals(await fs.readFile(configPath))) throw new Error('迁移期间配置已修改，请重试');
     }
     await atomicWrite(configPath, next);
   }
-  if (state.configRevision < CONFIG_REVISION) {
+  if (state.configRevision < CONFIG_REVISION && (config || next)) {
     await atomicWrite(statePath, `${JSON.stringify({ ...state, configRevision: CONFIG_REVISION })}\n`);
   }
-  return { configBackupPath, costMigrated: !!migration.costMigrated, updateAdded: !!migration.updateAdded };
+  return { configBackupPath, costMigrated: !!migration.costMigrated, updateAdded: !!migration.updateAdded,
+    contextAdded: !!migration.contextAdded };
+}
+
+// 旧版更新器只切换入口，由生效后的补丁在首次渲染时迁移，多个会话共用一把锁。
+export async function migratePatchConfig(installDir) {
+  const statePath = path.join(installDir, 'setup-state.json');
+  const { configRevision } = await readSetupState(statePath);
+  if (!configRevision || configRevision >= CONFIG_REVISION) return;
+  let release = await acquireLock(statePath);
+  if (!release) {
+    await recoverLock(statePath);
+    release = await acquireLock(statePath);
+  }
+  if (!release) return;
+  try {
+    const configPath = path.join(path.dirname(installDir), 'glm-statusline.json');
+    await installConfig(configPath, installDir, { patch: true });
+  } finally {
+    await release();
+  }
 }
 
 export async function setup({ claudeDir = path.join(os.homedir(), '.claude') } = {}) {

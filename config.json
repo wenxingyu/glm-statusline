@@ -13,5 +13,6 @@
   "staleSeconds": 1800,
   "timeoutMs": 5000,
   "contextLimit": 0,
+  "contextDisplay": "remaining",
   "speedSamples": 5
 }

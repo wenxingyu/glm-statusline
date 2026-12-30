@@ -35,6 +35,7 @@ test('setup preserves existing settings, backs them up and deploys a working sta
     encoding: 'utf8', env: { ...process.env, GLM_STATUSLINE_CONFIG: result.configPath },
   });
   assert.match(demo, /5h 62%/);
+  assert.match(demo, /ctx 87%/);
   assert.match(demo, /tok 11\.9M ↑104\.7k ↓94\.5k c98\.33%/);
   assert.match(demo, /150 tok\/s/);
   assert.equal(execFileSync(process.execPath, [script, '--version'], { encoding: 'utf8' }).trim(), version);
@@ -49,6 +50,7 @@ test('setup initializes a new configuration and repeat setup preserves user pref
   assert.deepEqual(JSON.parse(await fs.readFile(initial.configPath, 'utf8')).segments,
     ['model', 'dir', 'git', 'ctx', 'tok', 'speed', 'auto']);
   assert.equal(JSON.parse(await fs.readFile(initial.configPath, 'utf8')).deepseek.showCost, true);
+  assert.equal(JSON.parse(await fs.readFile(initial.configPath, 'utf8')).contextDisplay, 'remaining');
   const config = JSON.stringify({ segments: ['glm', 'tok'], glm: { showBalance: false }, lang: 'en' });
   await fs.writeFile(initial.configPath, config);
   const second = await setup({ claudeDir });
@@ -79,6 +81,7 @@ test('upgrade removes the standalone cost segment, backs up the original bytes a
     encoding: 'utf8', env: { ...process.env, HOME: home, USERPROFILE: home }, timeout: 10000,
   });
   assert.match(output, /DeepSeek 费用已合并到 tok 分段/);
+  assert.match(output, /已补齐 contextDisplay/);
   assert.match(output, /当前会话下次刷新状态栏时生效/);
   const backups = (await fs.readdir(claudeDir)).filter((name) => name.startsWith('glm-statusline.json.backup-'));
   assert.equal(backups.length, 1);
@@ -86,8 +89,9 @@ test('upgrade removes the standalone cost segment, backs up the original bytes a
   assert.deepEqual(await fs.readFile(path.join(claudeDir, backups[0])), original);
   assert.deepEqual(JSON.parse(await fs.readFile(configPath, 'utf8')), {
     segments: ['model', 'tok', 'speed', 'auto'], lang: 'en', timeoutMs: 1234, deepseek: { showCost: false }, autoUpdate,
+    contextDisplay: 'remaining',
   });
-  assert.equal(JSON.parse(await fs.readFile(statePath, 'utf8')).configRevision, 3);
+  assert.equal(JSON.parse(await fs.readFile(statePath, 'utf8')).configRevision, 4);
 
   const edited = '{"segments":["model","speed"],"lang":"zh"}\n';
   await fs.writeFile(configPath, edited);
@@ -106,8 +110,41 @@ test('upgrading existing installations fills update settings once and preserves 
     assert.equal(await fs.readFile(result.configBackupPath, 'utf8'), original);
     const overrides = value === false ? { enabled: false } : value;
     assert.deepEqual(JSON.parse(await fs.readFile(configPath, 'utf8')),
-      { lang: 'zh', autoUpdate: { ...autoUpdate, ...overrides } });
+      { lang: 'zh', autoUpdate: { ...autoUpdate, ...overrides }, contextDisplay: 'remaining' });
     assert.equal((await setup({ claudeDir })).configBackupPath, null);
+  }
+});
+
+test('setup adds only missing contextDisplay once and preserves the original backup', async (t) => {
+  const claudeDir = await temp(t);
+  const { configPath, installDir } = await setup({ claudeDir });
+  const statePath = path.join(installDir, 'setup-state.json');
+  const original = '\uFEFF{\r\n  "autoUpdate": false, "contextLimit": 1234, "custom": [1, 2]\r\n}\r\n';
+  await fs.writeFile(statePath, '{"configRevision":3}');
+  await fs.writeFile(configPath, original);
+  const result = await setup({ claudeDir });
+  assert.equal(result.contextAdded, true);
+  assert.equal(await fs.readFile(result.configBackupPath, 'utf8'), original);
+  assert.deepEqual(JSON.parse(await fs.readFile(configPath, 'utf8')),
+    { autoUpdate: false, contextLimit: 1234, custom: [1, 2], contextDisplay: 'remaining' });
+  await fs.writeFile(configPath, original);
+  assert.equal((await setup({ claudeDir })).configBackupPath, null);
+  assert.equal(await fs.readFile(configPath, 'utf8'), original);
+});
+
+test('setup never overwrites a present contextDisplay or rewrites an unchanged file', async (t) => {
+  const claudeDir = await temp(t);
+  const { configPath, installDir } = await setup({ claudeDir });
+  const statePath = path.join(installDir, 'setup-state.json');
+  for (const value of ['used', 'remaining', null, false, 'custom']) {
+    const original = JSON.stringify({ contextDisplay: value, lang: 'en' }) + '\r\n';
+    await fs.writeFile(configPath, original);
+    await fs.writeFile(statePath, '{"configRevision":3}');
+    assert.equal((await setup({ claudeDir })).configBackupPath, null);
+    assert.equal(await fs.readFile(configPath, 'utf8'), original);
+    await fs.unlink(statePath);
+    assert.equal((await setup({ claudeDir })).configBackupPath, null);
+    assert.equal(await fs.readFile(configPath, 'utf8'), original);
   }
 });
 
@@ -116,7 +153,7 @@ test('cost migration uses the original position without tok and leaves other con
   const initial = await setup({ claudeDir });
   const statePath = path.join(initial.installDir, 'setup-state.json');
   for (const config of [{ segments: ['tok', 'model'] }, { lang: 'zh' }]) {
-    const original = JSON.stringify({ ...config, autoUpdate });
+    const original = JSON.stringify({ ...config, autoUpdate, contextDisplay: 'used' });
     await fs.writeFile(initial.configPath, original);
     await fs.writeFile(statePath, '{"configRevision":1}\n');
     assert.equal((await setup({ claudeDir })).configBackupPath, null);

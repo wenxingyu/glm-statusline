@@ -13,8 +13,8 @@ GLM-4.6 | glm-statusline | main | ctx 87% | PRO 5h 62% (2h12m) · 周 88% (3d4h)
 - `5h 62%` — Coding Plan 5 小时窗口**剩余**百分比，`(2h12m)` 为重置倒计时
 - `周 88%` — 每周窗口剩余（老套餐无此项，自动隐藏）
 - `¥46.2` — 按量付费账户可用余额（仅国内版；套餐用户可关闭）
-- `ctx 87%` — 上下文**剩余**比例；`ctx ~87%` 为历史估算，`ctx --` 表示暂无可靠数据
-- 剩余 ≤15% 红色、≤40% 黄色，其余绿色
+- `ctx 87%` — 上下文窗口**剩余** 87%。可用 `contextDisplay` 切换为占用率。`ctx ~87%` 为历史估算，`ctx --` 表示暂无可靠数据
+- 上下文占用达到 60% 时变黄，达到 85% 时变红。套餐剩余额度降至 40% 时变黄，降至 15% 时变红。其余情况显示绿色
 - 额度查询结果缓存 60 秒。正常过期后先显示上次查到的额度并在后台刷新；首次查询或旧值已超过兜底期限时等待接口，超时默认 5 秒。
 - 同一账号并发刷新时只发起一组请求，其他调用显示有效缓存或「GLM 刷新中」
 - 仅当查询失败且状态栏继续使用旧值时，显示「缓存」。超过兜底期限后停止显示旧值。
@@ -35,6 +35,7 @@ deepseek-flash[1m] | glm-statusline | ctx ~82% | tok 11.9M ↑104.7k ↓94.5k c9
 
 | 版本 | 主要变化 | 哪些用户建议升级 |
 |---|---|---|
+| **1.1.2** · 2026-12-30 | `ctx` 默认仍显示剩余比例，升级时自动补齐缺失的 `contextDisplay`，保留已有设置 | 希望切换上下文显示方式的用户 |
 | **1.1.1** · 2026-12-21 | 自动升级成功后显示新版版本号 10 分钟。`--setup` 补齐更新配置并说明生效时机 | 1.1.0 用户默认自动升级，需补齐配置字段时运行 `--setup` |
 | **1.1.0** · 2026-12-21 | [自动更新](#自动更新)默认静默安装补丁版，次版本和主版本在状态栏提醒。检查和下载复用代理配置 | 1.0.x 用户需手动升级一次 |
 | **1.0.22** · 2026-12-21 | 修复 Node.js 24 下通过代理查询 HTTPS 接口时偶发的连接中断 | 使用 HTTP 或 HTTPS 代理的用户 |
@@ -61,15 +62,16 @@ deepseek-flash[1m] | glm-statusline | ctx ~82% | tok 11.9M ↑104.7k ↓94.5k c9
 查看[完整更新日志（含早期版本）](https://github.com/wenxingyu/glm-statusline/blob/main/CHANGELOG.md)
 或 [GitHub Releases](https://github.com/wenxingyu/glm-statusline/releases)。
 
-**升级到 1.1.1**
+**升级到 1.1.2**
 
-1.1.0 用户默认会在下次后台检查时自动升级。1.0.x 用户或希望立即升级的用户可运行下方命令，当前会话下次刷新状态栏时生效。
+发布到 npm 后，使用默认配置的 1.1.x 用户会在下次后台检查时自动升级。1.0.x 用户或希望立即升级的用户可运行下方命令，当前会话下次刷新状态栏时生效。
 
 ```bash
 npx --yes @wenxingyu/glm-statusline@latest --setup
 ```
 
 Windows PowerShell 可将 `npx` 换成 `npx.cmd`。
+升级到 1.1.2 时，若 `~/.claude/glm-statusline.json` 缺少 `contextDisplay`，会先备份原文件，再补入 `"contextDisplay": "remaining"`。已设置的值会保留。手动升级时由 `--setup` 执行，自动升级时在新版首次刷新状态栏时执行。
 用 `--setup` 升级到 1.0.15 时，如果配置里有旧版 `cost` 分段，会先备份用户配置，再自动迁移。
 从早于 1.0.9 的版本首次升级时，`--setup` 会先备份旧状态栏配置，再整体替换为新默认配置，自动启用 `tok`、`speed`、`auto`。
 每次迁移各执行一次，重复安装保留用户修改。仅升级全局 npm 包不会更新已部署的运行文件。
@@ -203,6 +205,7 @@ Claude Code 在 Windows 上有 Git Bash 时使用 Git Bash，没有时使用 Pow
 | `staleSeconds` | `1800` | 查询失败或后台刷新时，旧数据距最后成功查询的最大秒数；`0` 禁用这两种用法 |
 | `timeoutMs` | `5000` | 单次请求超时 |
 | `contextLimit` | `0` | 上下文窗口大小，`0` = 优先使用 Claude Code 上报值，缺失时按模型自动（200k / 1M） |
+| `contextDisplay` | `"remaining"` | `"remaining"` 显示上下文剩余比例，`"used"` 显示占用率。两种模式均按占用率着色 |
 | `speedSamples` | `5` | 速度使用的最近响应数，范围 1–20，取整数 |
 | `minimax.platform` | `auto` | `cn` 国内 / `en` 国际 / `auto` 按 `ANTHROPIC_BASE_URL` 识别，未识别时使用国内平台 |
 | `minimax.model` | `auto` | 额度池名称；自动优先选择 `general`，仅有一项时选该项；多项且无 `general` 时需显式填写接口的 `model_name` |
@@ -364,8 +367,11 @@ Claude settings.env 中的 `GLM_API_KEY` / `DEEPSEEK_API_KEY`，进程环境优�
 该字段使用默认值；`segments` 中的未知项会被忽略，重复项去重，空数组表示不显示任何分段。
 `timeoutMs` 必须为正数；缓存时间与上下文窗口必须为非负数。
 
-上下文优先使用 Claude Code 的 `context_window.used_percentage` / `remaining_percentage`，
-其次由 `current_usage` 的输入与缓存 token 计算，不计输出 token；显式设置 `contextLimit` 时按该窗口重算。
+例如，上下文已用 69% 时，默认显示 `ctx 31%`。在用户配置的顶层设置 `"contextDisplay": "used"` 后，
+下次刷新会显示 `ctx 69%`。历史估算也遵循此设置。
+
+`ctx` 优先使用 Claude Code 上报的 `context_window.used_percentage`，仅有 `remaining_percentage` 时将其换算为占用率。
+两者都缺失时，由 `current_usage` 的输入与缓存 token 计算，不计输出 token。显式设置 `contextLimit` 时按该窗口重算。
 恢复会话时，当前进程尚未收到 API 响应，实时用量可能为 `null`，此时从 transcript 尾部最近的主会话
 assistant 用量估算，并以 `~` 标记。最多检查尾部 4 MiB；没有可靠记录或遇到 `/compact` 边界时显示 `ctx --`，
 不把未知数据当作 0%。历史记录不代表精确的实时用量，收到新的 API 响应后自动切换回实时值。

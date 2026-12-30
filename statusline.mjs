@@ -63,6 +63,7 @@ const DEFAULTS = {
   staleSeconds: 1800,     // 查询失败时过期缓存最长可用时间
   timeoutMs: 5000,        // 单次请求超时
   contextLimit: 0,        // 上下文窗口，0 = 优先使用 Claude Code 上报值
+  contextDisplay: 'remaining', // remaining 显示剩余比例，used 显示占用率
   speedSamples: 5,        // 最近 1–20 次响应的加权平均速度
 };
 
@@ -103,6 +104,7 @@ export function normalizeConfig(user) {
     staleSeconds: number('staleSeconds'),
     timeoutMs: Math.floor(number('timeoutMs', 1, 2_147_483_647)),
     contextLimit: number('contextLimit'),
+    contextDisplay: ['used', 'remaining'].includes(user.contextDisplay) ? user.contextDisplay : DEFAULTS.contextDisplay,
     speedSamples: Math.floor(number('speedSamples', 1, 20)),
   };
 }
@@ -586,10 +588,10 @@ export async function render(input, config, { background = false } = {}) {
       case 'ctx': {
         const usage = await contextUsage(input, config);
         if (usage) {
-          const pct = Math.min(100, Math.round(usage.usedPct));
-          // ctx 显示剩余百分比，但按已用比例着色（用得越多越红）
-          parts.ctx = paint(`${t.ctx} ${usage.estimated ? '~' : ''}${100 - pct}%`,
-            pct >= 85 ? shade('red') : pct >= 60 ? C.yellow : C.green);
+          const used = Math.min(100, Math.round(usage.usedPct));
+          const displayed = config.contextDisplay === 'used' ? used : 100 - used;
+          parts.ctx = paint(`${t.ctx} ${usage.estimated ? '~' : ''}${displayed}%`,
+            used >= 85 ? shade('red') : used >= 60 ? C.yellow : C.green);
         } else parts.ctx = paint(`${t.ctx} --`, C.dim);
         break;
       }
@@ -677,7 +679,10 @@ export async function main(installDir = SCRIPT_DIR, state) {
       console.log(`原状态栏配置备份：${result.configBackupPath}`);
       if (result.costMigrated) console.log('DeepSeek 费用已合并到 tok 分段。');
       if (result.updateAdded) console.log('已补齐 autoUpdate 配置，保留已有设置。');
-      if (!result.costMigrated && !result.updateAdded) console.log('状态栏配置已替换为默认配置，启用 tok、speed 和 auto。');
+      if (result.contextAdded) console.log('已补齐 contextDisplay 配置，默认显示上下文剩余比例。');
+      if (!result.costMigrated && !result.updateAdded && !result.contextAdded) {
+        console.log('状态栏配置已替换为默认配置，启用 tok、speed 和 auto。');
+      }
     }
     if (result.backupPath) console.log(`原设置备份：${result.backupPath}`);
     console.log('当前会话下次刷新状态栏时生效。');
@@ -687,6 +692,7 @@ export async function main(installDir = SCRIPT_DIR, state) {
     const config = await loadConfig();
     const fake = {
       model: { display_name: 'GLM-4.6' },
+      context_window: { used_percentage: 13 },
       workspace: { current_dir: process.cwd() },
     };
     const line = await render(fake, { ...config, _demo: true });
@@ -713,6 +719,12 @@ export async function main(installDir = SCRIPT_DIR, state) {
     return;
   }
 
+  if (state?.active === path.basename(SCRIPT_DIR)) {
+    const { migratePatchConfig } = await import('./setup.mjs');
+    await migratePatchConfig(installDir).catch(error => {
+      if (process.env.GLM_STATUSLINE_DEBUG) console.error('配置迁移失败：', error.message);
+    });
+  }
   const [input, config] = await Promise.all([readStdinJson(), loadConfig()]);
   let line = await render(input, config, { background: true });
   if (state && line) {
